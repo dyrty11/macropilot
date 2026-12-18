@@ -17,9 +17,9 @@
 //! Время в миллисекундах: число или диапазон `[от, до]` (значение выбирается случайно каждый раз).
 //! `repeat`: сколько раз пройти все шаги, `0` значит без конца.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
 #[serde(untagged)]
 pub enum Ms {
     Fixed(u64),
@@ -44,27 +44,35 @@ impl Ms {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
     /// Нажать клавишу (имя клавиши).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     /// Клик мышью: left, right, middle.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub click: Option<String>,
     /// Сдвиг мыши на [dx, dy] пикселей.
-    #[serde(rename = "move")]
+    #[serde(rename = "move", skip_serializing_if = "Option::is_none")]
     pub move_by: Option<[i32; 2]>,
     /// Переместить мышь в точку экрана [x, y].
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub move_to: Option<[i32; 2]>,
     /// Прокрутка колеса: положительное вверх, отрицательное вниз (в «щелчках»).
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub scroll: Option<i32>,
     /// Пауза.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub wait: Option<Ms>,
     /// Сколько держать клавишу или кнопку, по умолчанию 50 мс.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub hold: Option<Ms>,
     /// Сколько раз повторить шаг, по умолчанию 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub times: Option<u32>,
     /// Пауза между повторами шага, по умолчанию 50 мс.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub every: Option<Ms>,
 }
 
@@ -107,7 +115,7 @@ impl Step {
     }
 }
 
-#[derive(Clone, Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Macro {
     #[serde(default)]

@@ -1,11 +1,12 @@
 //! Отправка нажатий через SendInput и опрос стоп-клавиши. Только Windows.
 
 use crate::keys::{Button, Key};
+use crate::record::Raw;
 use crate::runner::{Input, Stop};
 use std::mem::size_of;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    GetCursorPos, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
 
 pub struct WinInput;
@@ -115,4 +116,57 @@ pub fn install_ctrl_c(stop: Stop) {
     unsafe {
         windows_sys::Win32::System::Console::SetConsoleCtrlHandler(Some(on_ctrl), 1);
     }
+}
+
+/// Запись нажатий: опрашивает клавиши и кнопки мыши каждые 5 мс, пока не сработает стоп.
+/// Стоп-клавиша в запись не попадает.
+pub fn record(stop: &Stop, stop_vk: u16) -> Vec<Raw> {
+    use std::time::{Duration, Instant};
+    let keys: Vec<(u16, String)> = (0x08u16..=0xFE)
+        .filter(|vk| !(0xA0..=0xA5).contains(vk) && *vk != stop_vk)
+        .filter_map(|vk| crate::keys::key_name(vk).map(|n| (vk, n)))
+        .collect();
+    let buttons = [(0x01u16, "left"), (0x02, "right"), (0x04, "middle")];
+    let down = |vk: u16| unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000 != 0;
+    let mut key_state = vec![false; keys.len()];
+    let mut btn_state = [false; 3];
+    let mut events = Vec::new();
+    let start = Instant::now();
+    while !stop.is_set() {
+        let t = start.elapsed().as_millis() as u64;
+        for (i, (vk, name)) in keys.iter().enumerate() {
+            let d = down(*vk);
+            if d != key_state[i] {
+                key_state[i] = d;
+                events.push(if d { Raw::KeyDown(t, name.clone()) } else { Raw::KeyUp(t, name.clone()) });
+            }
+        }
+        for (i, (vk, name)) in buttons.iter().enumerate() {
+            let d = down(*vk);
+            if d != btn_state[i] {
+                btn_state[i] = d;
+                if d {
+                    let mut p = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+                    unsafe { GetCursorPos(&mut p) };
+                    events.push(Raw::BtnDown(t, name.to_string(), p.x, p.y));
+                } else {
+                    events.push(Raw::BtnUp(t, name.to_string()));
+                }
+            }
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let t = start.elapsed().as_millis() as u64;
+    // Что было зажато в момент остановки, считаем отпущенным.
+    for (i, (_, name)) in keys.iter().enumerate() {
+        if key_state[i] {
+            events.push(Raw::KeyUp(t, name.clone()));
+        }
+    }
+    for (i, (_, name)) in buttons.iter().enumerate() {
+        if btn_state[i] {
+            events.push(Raw::BtnUp(t, name.to_string()));
+        }
+    }
+    events
 }

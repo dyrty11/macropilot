@@ -1,8 +1,8 @@
 [package]
 name = "macropilot"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Макросы для Windows: нажатия клавиш и мыши, анти-АФК, аварийная остановка"
+description = "Макросы для Windows: окно с редактором, запись нажатий, анти-АФК, аварийная остановка"
 license = "MIT"
 
 [dependencies]
@@ -15,13 +15,24 @@ windows-sys = { version = "0.101", features = [
   "Win32_System_Console",
   "Win32_UI_WindowsAndMessaging",
 ] }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"], optional = true }
 
 [features]
+default = ["gui"]
+gui = ["dep:eframe"]
 # Проверка кода Windows-части на Linux (cargo check --features typecheck). Запускать программу так нельзя.
-typecheck = []
+typecheck = ["gui", "eframe/x11"]
+
+[[bin]]
+name = "macropilot-gui"
+path = "src/bin/macropilot-gui/main.rs"
+required-features = ["gui"]
 
 [profile.release]
 opt-level = "s"
 lto = true
 strip = true
 panic = "abort"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

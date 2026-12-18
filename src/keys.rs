@@ -117,6 +117,11 @@ pub fn all_names() -> Vec<String> {
     v
 }
 
+/// Обратный поиск: код клавиши в имя (для записи макросов).
+pub fn key_name(vk: u16) -> Option<String> {
+    all_names().into_iter().find(|n| parse_key(n).map(|k| k.vk == vk).unwrap_or(false))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,6 +143,14 @@ mod tests {
         assert!(!parse_key("a").unwrap().extended);
         assert!(parse_key("").is_err());
         assert!(parse_key("абв").is_err());
+    }
+
+    #[test]
+    fn reverse_names() {
+        assert_eq!(key_name(0x57).as_deref(), Some("w"));
+        assert_eq!(key_name(0x20).as_deref(), Some("space"));
+        assert_eq!(key_name(0x7B).as_deref(), Some("f12"));
+        assert_eq!(key_name(0xFF), None);
     }
 
     #[test]

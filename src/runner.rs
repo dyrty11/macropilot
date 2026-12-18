@@ -3,7 +3,7 @@
 use crate::keys::{parse_button, parse_key, Button, Key};
 use crate::model::{Action, Macro, Ms, Step};
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -94,12 +94,23 @@ pub struct Report {
 }
 
 pub fn run<I: Input>(m: &Macro, input: &mut I, stop: &Stop, rng: &mut fastrand::Rng) -> Result<Report, String> {
+    run_progress(m, input, stop, rng, &AtomicU64::new(0))
+}
+
+/// То же, что `run`, но число выполненных действий видно снаружи (для окна).
+pub fn run_progress<I: Input>(
+    m: &Macro,
+    input: &mut I,
+    stop: &Stop,
+    rng: &mut fastrand::Rng,
+    progress: &AtomicU64,
+) -> Result<Report, String> {
     m.validate()?;
     let mut guard = Guard { input, keys: HashSet::new(), buttons: HashSet::new() };
     let mut report = Report::default();
     loop {
         for step in &m.steps {
-            if !do_step(step, &mut guard, stop, rng, &mut report)? {
+            if !do_step(step, &mut guard, stop, rng, &mut report, progress)? {
                 report.stopped = true;
                 return Ok(report);
             }
@@ -121,6 +132,7 @@ fn do_step<I: Input>(
     stop: &Stop,
     rng: &mut fastrand::Rng,
     report: &mut Report,
+    progress: &AtomicU64,
 ) -> Result<bool, String> {
     let action = step.action()?;
     let times = step.times.unwrap_or(1);
@@ -159,6 +171,7 @@ fn do_step<I: Input>(
             }
         }
         report.steps += 1;
+        progress.store(report.steps, Ordering::Relaxed);
         if i + 1 < times && !sleep_ms(every.pick(rng), stop) {
             return Ok(false);
         }

@@ -13,4 +13,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: macropilot-windows
-          path: target/release/macropilot.exe
+          path: |
+            target/release/macropilot.exe
+            target/release/macropilot-gui.exe
