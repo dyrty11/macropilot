@@ -62,7 +62,7 @@ macropilot example
 cargo build --release
 ```
 
-Готовый `macropilot.exe` собирает GitHub Actions (артефакт `macropilot-windows`). Логика проверяется тестами на любой системе: `cargo test --lib --no-default-features`. Windows-часть на Linux проверяется на типы командой `cargo check --features typecheck`.
+Готовые `.exe` собирает GitHub Actions: при каждом коммите артефакт `macropilot-windows`, а релиз с zip создаётся вручную (Actions, workflow `release`, кнопка Run workflow, номер версии). Логика проверяется тестами на любой системе: `cargo test --lib --no-default-features`. Windows-часть на Linux проверяется на типы командой `cargo check --features typecheck`.
 
 ## Дальше
 
