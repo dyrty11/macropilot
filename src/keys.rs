@@ -1,0 +1,148 @@
+//! Имена клавиш и кнопок мыши.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Key {
+    /// Виртуальный код клавиши Windows (VK_*).
+    pub vk: u16,
+    /// Клавиши блока навигации и стрелки шлются с признаком «расширенная».
+    pub extended: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Button {
+    Left,
+    Right,
+    Middle,
+}
+
+const fn k(vk: u16) -> Key {
+    Key { vk, extended: false }
+}
+const fn ke(vk: u16) -> Key {
+    Key { vk, extended: true }
+}
+
+const NAMED: &[(&str, Key)] = &[
+    ("backspace", k(0x08)),
+    ("tab", k(0x09)),
+    ("enter", k(0x0D)),
+    ("shift", k(0x10)),
+    ("ctrl", k(0x11)),
+    ("alt", k(0x12)),
+    ("pause", k(0x13)),
+    ("capslock", k(0x14)),
+    ("esc", k(0x1B)),
+    ("space", k(0x20)),
+    ("pageup", ke(0x21)),
+    ("pagedown", ke(0x22)),
+    ("end", ke(0x23)),
+    ("home", ke(0x24)),
+    ("left", ke(0x25)),
+    ("up", ke(0x26)),
+    ("right", ke(0x27)),
+    ("down", ke(0x28)),
+    ("insert", ke(0x2D)),
+    ("delete", ke(0x2E)),
+    ("win", ke(0x5B)),
+    (";", k(0xBA)),
+    ("=", k(0xBB)),
+    (",", k(0xBC)),
+    ("-", k(0xBD)),
+    (".", k(0xBE)),
+    ("/", k(0xBF)),
+    ("`", k(0xC0)),
+    ("[", k(0xDB)),
+    ("\\", k(0xDC)),
+    ("]", k(0xDD)),
+    ("'", k(0xDE)),
+];
+
+/// Разбор имени клавиши: `a`, `5`, `f8`, `space`, `ctrl`, `left` и так далее.
+pub fn parse_key(name: &str) -> Result<Key, String> {
+    let n = name.trim().to_lowercase();
+    if n.is_empty() {
+        return Err("пустое имя клавиши".into());
+    }
+    let n = match n.as_str() {
+        "escape" => "esc",
+        "return" => "enter",
+        "control" => "ctrl",
+        "del" => "delete",
+        "ins" => "insert",
+        "pgup" => "pageup",
+        "pgdn" => "pagedown",
+        "caps" => "capslock",
+        "windows" => "win",
+        "spacebar" => "space",
+        other => other,
+    };
+    if let Some((_, key)) = NAMED.iter().find(|(s, _)| *s == n) {
+        return Ok(*key);
+    }
+    let b = n.as_bytes();
+    if b.len() == 1 {
+        let c = b[0];
+        if c.is_ascii_lowercase() {
+            return Ok(k(c.to_ascii_uppercase() as u16));
+        }
+        if c.is_ascii_digit() {
+            return Ok(k(c as u16));
+        }
+    }
+    if let Some(num) = n.strip_prefix('f') {
+        if let Ok(i) = num.parse::<u16>() {
+            if (1..=24).contains(&i) {
+                return Ok(k(0x6F + i));
+            }
+        }
+    }
+    Err(format!("неизвестная клавиша «{name}» (список: macropilot keys)"))
+}
+
+pub fn parse_button(name: &str) -> Result<Button, String> {
+    match name.trim().to_lowercase().as_str() {
+        "left" | "l" | "лкм" => Ok(Button::Left),
+        "right" | "r" | "пкм" => Ok(Button::Right),
+        "middle" | "m" | "скм" => Ok(Button::Middle),
+        _ => Err(format!("неизвестная кнопка мыши «{name}» (left, right, middle)")),
+    }
+}
+
+/// Имена для команды `keys`.
+pub fn all_names() -> Vec<String> {
+    let mut v: Vec<String> = ('a'..='z').map(|c| c.to_string()).collect();
+    v.extend(('0'..='9').map(|c| c.to_string()));
+    v.extend((1..=24).map(|i| format!("f{i}")));
+    v.extend(NAMED.iter().map(|(s, _)| s.to_string()));
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn letters_digits_fkeys() {
+        assert_eq!(parse_key("W").unwrap().vk, 0x57);
+        assert_eq!(parse_key("5").unwrap().vk, 0x35);
+        assert_eq!(parse_key("f1").unwrap().vk, 0x70);
+        assert_eq!(parse_key("F12").unwrap().vk, 0x7B);
+        assert!(parse_key("f25").is_err());
+    }
+
+    #[test]
+    fn named_and_aliases() {
+        assert_eq!(parse_key("Space").unwrap().vk, 0x20);
+        assert_eq!(parse_key("escape").unwrap().vk, 0x1B);
+        assert!(parse_key("left").unwrap().extended);
+        assert!(!parse_key("a").unwrap().extended);
+        assert!(parse_key("").is_err());
+        assert!(parse_key("абв").is_err());
+    }
+
+    #[test]
+    fn buttons() {
+        assert_eq!(parse_button("Left").unwrap(), Button::Left);
+        assert!(parse_button("x").is_err());
+    }
+}

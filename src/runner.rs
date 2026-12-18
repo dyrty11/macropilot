@@ -1,0 +1,263 @@
+//! Выполнение макроса. Само нажатие делает `Input`, поэтому логику можно проверять без Windows.
+
+use crate::keys::{parse_button, parse_key, Button, Key};
+use crate::model::{Action, Macro, Ms, Step};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+pub trait Input {
+    fn key(&mut self, key: Key, down: bool);
+    fn button(&mut self, button: Button, down: bool);
+    fn move_by(&mut self, dx: i32, dy: i32);
+    fn move_to(&mut self, x: i32, y: i32);
+    fn scroll(&mut self, clicks: i32);
+}
+
+/// Флаг аварийной остановки. Его ставит нажатие стоп-клавиши, Ctrl+C или конец работы.
+#[derive(Clone, Default)]
+pub struct Stop(Arc<AtomicBool>);
+
+impl Stop {
+    pub fn new() -> Stop {
+        Stop::default()
+    }
+    pub fn trigger(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+    pub fn is_set(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+/// Помнит, что сейчас зажато, и при выходе отпускает всё. Так при остановке или сбое
+/// клавиша не останется «залипшей».
+struct Guard<'a, I: Input> {
+    input: &'a mut I,
+    keys: HashSet<Key>,
+    buttons: HashSet<Button>,
+}
+
+impl<'a, I: Input> Guard<'a, I> {
+    fn key(&mut self, key: Key, down: bool) {
+        if down {
+            self.keys.insert(key);
+        } else {
+            self.keys.remove(&key);
+        }
+        self.input.key(key, down);
+    }
+    fn button(&mut self, b: Button, down: bool) {
+        if down {
+            self.buttons.insert(b);
+        } else {
+            self.buttons.remove(&b);
+        }
+        self.input.button(b, down);
+    }
+}
+
+impl<'a, I: Input> Drop for Guard<'a, I> {
+    fn drop(&mut self) {
+        let keys: Vec<Key> = self.keys.drain().collect();
+        for k in keys {
+            self.input.key(k, false);
+        }
+        let buttons: Vec<Button> = self.buttons.drain().collect();
+        for b in buttons {
+            self.input.button(b, false);
+        }
+    }
+}
+
+/// Ждёт, проверяя стоп каждые 10 мс. Возвращает false, если остановили.
+pub fn sleep_ms(ms: u64, stop: &Stop) -> bool {
+    let end = Instant::now() + Duration::from_millis(ms);
+    loop {
+        if stop.is_set() {
+            return false;
+        }
+        let now = Instant::now();
+        if now >= end {
+            return true;
+        }
+        std::thread::sleep((end - now).min(Duration::from_millis(10)));
+    }
+}
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Report {
+    pub rounds: u32,
+    pub steps: u64,
+    pub stopped: bool,
+}
+
+pub fn run<I: Input>(m: &Macro, input: &mut I, stop: &Stop, rng: &mut fastrand::Rng) -> Result<Report, String> {
+    m.validate()?;
+    let mut guard = Guard { input, keys: HashSet::new(), buttons: HashSet::new() };
+    let mut report = Report::default();
+    loop {
+        for step in &m.steps {
+            if !do_step(step, &mut guard, stop, rng, &mut report)? {
+                report.stopped = true;
+                return Ok(report);
+            }
+        }
+        report.rounds += 1;
+        if m.repeat != 0 && report.rounds >= m.repeat {
+            return Ok(report);
+        }
+        if stop.is_set() {
+            report.stopped = true;
+            return Ok(report);
+        }
+    }
+}
+
+fn do_step<I: Input>(
+    step: &Step,
+    g: &mut Guard<I>,
+    stop: &Stop,
+    rng: &mut fastrand::Rng,
+    report: &mut Report,
+) -> Result<bool, String> {
+    let action = step.action()?;
+    let times = step.times.unwrap_or(1);
+    let hold = step.hold.unwrap_or(Ms::Fixed(50));
+    let every = step.every.unwrap_or(Ms::Fixed(50));
+    for i in 0..times {
+        if stop.is_set() {
+            return Ok(false);
+        }
+        match &action {
+            Action::Key(name) => {
+                let key = parse_key(name)?;
+                g.key(key, true);
+                let ok = sleep_ms(hold.pick(rng), stop);
+                g.key(key, false);
+                if !ok {
+                    return Ok(false);
+                }
+            }
+            Action::Click(name) => {
+                let b = parse_button(name)?;
+                g.button(b, true);
+                let ok = sleep_ms(hold.pick(rng), stop);
+                g.button(b, false);
+                if !ok {
+                    return Ok(false);
+                }
+            }
+            Action::MoveBy(dx, dy) => g.input.move_by(*dx, *dy),
+            Action::MoveTo(x, y) => g.input.move_to(*x, *y),
+            Action::Scroll(n) => g.input.scroll(*n),
+            Action::Wait(ms) => {
+                if !sleep_ms(ms.pick(rng), stop) {
+                    return Ok(false);
+                }
+            }
+        }
+        report.steps += 1;
+        if i + 1 < times && !sleep_ms(every.pick(rng), stop) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// Макрос анти-АФК: раз в случайный промежуток нажимает клавишу и при желании чуть двигает мышь.
+pub fn afk_macro(key: &str, every: Ms, hold: Ms, wiggle: bool) -> Macro {
+    let mut steps = vec![Step { key: Some(key.to_string()), hold: Some(hold), ..Step::default() }];
+    if wiggle {
+        steps.push(Step { move_by: Some([2, 0]), ..Step::default() });
+        steps.push(Step { wait: Some(Ms::Range([40, 120])), ..Step::default() });
+        steps.push(Step { move_by: Some([-2, 0]), ..Step::default() });
+    }
+    steps.push(Step { wait: Some(every), ..Step::default() });
+    Macro { name: "anti-afk".into(), repeat: 0, steps }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Mock {
+        log: Vec<String>,
+    }
+    impl Input for Mock {
+        fn key(&mut self, k: Key, down: bool) {
+            self.log.push(format!("key {:x} {}", k.vk, if down { "down" } else { "up" }));
+        }
+        fn button(&mut self, b: Button, down: bool) {
+            self.log.push(format!("btn {:?} {}", b, if down { "down" } else { "up" }));
+        }
+        fn move_by(&mut self, dx: i32, dy: i32) {
+            self.log.push(format!("move {dx} {dy}"));
+        }
+        fn move_to(&mut self, x: i32, y: i32) {
+            self.log.push(format!("to {x} {y}"));
+        }
+        fn scroll(&mut self, n: i32) {
+            self.log.push(format!("scroll {n}"));
+        }
+    }
+
+    fn mac(json: &str) -> Macro {
+        Macro::from_json(json).unwrap()
+    }
+
+    #[test]
+    fn runs_steps_in_order_and_repeats() {
+        let m = mac(r#"{"repeat":2,"steps":[{"key":"w","hold":1},{"click":"left","hold":1},{"move":[5,6]},{"scroll":-2}]}"#);
+        let mut inp = Mock::default();
+        let r = run(&m, &mut inp, &Stop::new(), &mut fastrand::Rng::with_seed(1)).unwrap();
+        assert_eq!(r, Report { rounds: 2, steps: 8, stopped: false });
+        assert_eq!(&inp.log[..6], ["key 57 down", "key 57 up", "btn Left down", "btn Left up", "move 5 6", "scroll -2"]);
+    }
+
+    #[test]
+    fn times_repeat_a_step() {
+        let m = mac(r#"{"repeat":1,"steps":[{"key":"e","hold":1,"times":3,"every":1}]}"#);
+        let mut inp = Mock::default();
+        let r = run(&m, &mut inp, &Stop::new(), &mut fastrand::Rng::with_seed(1)).unwrap();
+        assert_eq!(r.steps, 3);
+        assert_eq!(inp.log.iter().filter(|l| l.ends_with("down")).count(), 3);
+    }
+
+    #[test]
+    fn stop_during_hold_releases_key() {
+        let m = mac(r#"{"repeat":0,"steps":[{"key":"w","hold":5000}]}"#);
+        let stop = Stop::new();
+        let s2 = stop.clone();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            s2.trigger();
+        });
+        let mut inp = Mock::default();
+        let started = Instant::now();
+        let r = run(&m, &mut inp, &stop, &mut fastrand::Rng::with_seed(1)).unwrap();
+        t.join().unwrap();
+        assert!(r.stopped);
+        assert!(started.elapsed() < Duration::from_millis(1000));
+        assert_eq!(inp.log, ["key 57 down", "key 57 up"]);
+    }
+
+    #[test]
+    fn stop_during_long_wait() {
+        let m = mac(r#"{"repeat":0,"steps":[{"wait":60000}]}"#);
+        let stop = Stop::new();
+        stop.trigger();
+        let mut inp = Mock::default();
+        let r = run(&m, &mut inp, &stop, &mut fastrand::Rng::with_seed(1)).unwrap();
+        assert!(r.stopped);
+    }
+
+    #[test]
+    fn afk_macro_is_valid() {
+        let m = afk_macro("space", Ms::Range([30000, 60000]), Ms::Range([50, 120]), true);
+        m.validate().unwrap();
+        assert_eq!(m.steps.len(), 5);
+    }
+}

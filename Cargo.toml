@@ -1,0 +1,27 @@
+[package]
+name = "macropilot"
+version = "0.1.0"
+edition = "2021"
+description = "Макросы для Windows: нажатия клавиш и мыши, анти-АФК, аварийная остановка"
+license = "MIT"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+fastrand = "2"
+windows-sys = { version = "0.101", features = [
+  "Win32_Foundation",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_System_Console",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[features]
+# Проверка кода Windows-части на Linux (cargo check --features typecheck). Запускать программу так нельзя.
+typecheck = []
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"

@@ -1,0 +1,184 @@
+//! Описание макроса в JSON.
+//!
+//! ```json
+//! {
+//!   "name": "пример",
+//!   "repeat": 0,
+//!   "steps": [
+//!     { "key": "w", "hold": [80, 160] },
+//!     { "wait": [20000, 40000] },
+//!     { "click": "left", "hold": 60 },
+//!     { "move": [10, 0] },
+//!     { "scroll": -1 },
+//!     { "key": "e", "times": 3, "every": 120 }
+//!   ]
+//! }
+//! ```
+//! Время в миллисекундах: число или диапазон `[от, до]` (значение выбирается случайно каждый раз).
+//! `repeat`: сколько раз пройти все шаги, `0` значит без конца.
+
+use serde::Deserialize;
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum Ms {
+    Fixed(u64),
+    Range([u64; 2]),
+}
+
+impl Ms {
+    pub fn pick(self, rng: &mut fastrand::Rng) -> u64 {
+        match self {
+            Ms::Fixed(v) => v,
+            Ms::Range([a, b]) => {
+                let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+                rng.u64(lo..=hi)
+            }
+        }
+    }
+    pub fn max(self) -> u64 {
+        match self {
+            Ms::Fixed(v) => v,
+            Ms::Range([a, b]) => a.max(b),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    /// Нажать клавишу (имя клавиши).
+    pub key: Option<String>,
+    /// Клик мышью: left, right, middle.
+    pub click: Option<String>,
+    /// Сдвиг мыши на [dx, dy] пикселей.
+    #[serde(rename = "move")]
+    pub move_by: Option<[i32; 2]>,
+    /// Переместить мышь в точку экрана [x, y].
+    pub move_to: Option<[i32; 2]>,
+    /// Прокрутка колеса: положительное вверх, отрицательное вниз (в «щелчках»).
+    pub scroll: Option<i32>,
+    /// Пауза.
+    pub wait: Option<Ms>,
+    /// Сколько держать клавишу или кнопку, по умолчанию 50 мс.
+    pub hold: Option<Ms>,
+    /// Сколько раз повторить шаг, по умолчанию 1.
+    pub times: Option<u32>,
+    /// Пауза между повторами шага, по умолчанию 50 мс.
+    pub every: Option<Ms>,
+}
+
+#[derive(Clone, Debug)]
+pub enum Action {
+    Key(String),
+    Click(String),
+    MoveBy(i32, i32),
+    MoveTo(i32, i32),
+    Scroll(i32),
+    Wait(Ms),
+}
+
+impl Step {
+    pub fn action(&self) -> Result<Action, String> {
+        let mut found = Vec::new();
+        if let Some(k) = &self.key {
+            found.push(Action::Key(k.clone()));
+        }
+        if let Some(c) = &self.click {
+            found.push(Action::Click(c.clone()));
+        }
+        if let Some([x, y]) = self.move_by {
+            found.push(Action::MoveBy(x, y));
+        }
+        if let Some([x, y]) = self.move_to {
+            found.push(Action::MoveTo(x, y));
+        }
+        if let Some(s) = self.scroll {
+            found.push(Action::Scroll(s));
+        }
+        if let Some(w) = self.wait {
+            found.push(Action::Wait(w));
+        }
+        match found.len() {
+            1 => Ok(found.remove(0)),
+            0 => Err("в шаге нет действия (key, click, move, move_to, scroll или wait)".into()),
+            _ => Err("в шаге больше одного действия, разделите на два шага".into()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Macro {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub repeat: u32,
+    pub steps: Vec<Step>,
+}
+
+impl Macro {
+    pub fn from_json(text: &str) -> Result<Macro, String> {
+        let m: Macro = serde_json::from_str(text).map_err(|e| format!("ошибка в JSON: {e}"))?;
+        m.validate()?;
+        Ok(m)
+    }
+
+    /// Проверяет шаги заранее, чтобы ошибка нашлась до запуска, а не посреди работы.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.steps.is_empty() {
+            return Err("в макросе нет шагов".into());
+        }
+        for (i, s) in self.steps.iter().enumerate() {
+            let n = i + 1;
+            match s.action().map_err(|e| format!("шаг {n}: {e}"))? {
+                Action::Key(k) => {
+                    crate::keys::parse_key(&k).map_err(|e| format!("шаг {n}: {e}"))?;
+                }
+                Action::Click(b) => {
+                    crate::keys::parse_button(&b).map_err(|e| format!("шаг {n}: {e}"))?;
+                }
+                _ => {}
+            }
+            if s.times == Some(0) {
+                return Err(format!("шаг {n}: times должно быть больше нуля"));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_example() {
+        let m = Macro::from_json(
+            r#"{"name":"t","repeat":2,"steps":[{"key":"w","hold":[80,160]},{"wait":1000},{"click":"left"},{"move":[3,-4]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(m.repeat, 2);
+        assert_eq!(m.steps.len(), 4);
+    }
+
+    #[test]
+    fn rejects_bad_steps() {
+        assert!(Macro::from_json(r#"{"steps":[]}"#).is_err());
+        assert!(Macro::from_json(r#"{"steps":[{}]}"#).is_err());
+        assert!(Macro::from_json(r#"{"steps":[{"key":"a","click":"left"}]}"#).is_err());
+        assert!(Macro::from_json(r#"{"steps":[{"key":"нет"}]}"#).is_err());
+        assert!(Macro::from_json(r#"{"steps":[{"key":"a","times":0}]}"#).is_err());
+        assert!(Macro::from_json(r#"{"steps":[{"kye":"a"}]}"#).is_err());
+    }
+
+    #[test]
+    fn range_stays_inside() {
+        let mut rng = fastrand::Rng::with_seed(1);
+        for _ in 0..200 {
+            let v = Ms::Range([50, 120]).pick(&mut rng);
+            assert!((50..=120).contains(&v));
+        }
+        assert_eq!(Ms::Range([9, 3]).max(), 9);
+    }
+}
