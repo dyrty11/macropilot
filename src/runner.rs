@@ -201,6 +201,29 @@ pub fn afk_macro(key: &str, every: Ms, hold: Ms, wiggle: bool) -> Macro {
     Macro { name: "anti-afk".into(), repeat: 0, steps, ..Macro::default() }
 }
 
+/// Автокликер: клик кнопкой, потом пауза.
+pub fn click_macro(button: &str, every: Ms, hold: Ms) -> Macro {
+    let steps = vec![
+        Step { click: Some(button.to_string()), hold: Some(hold), ..Step::default() },
+        Step { wait: Some(every), ..Step::default() },
+    ];
+    Macro { name: "autoclicker".into(), repeat: 0, steps, ..Macro::default() }
+}
+
+/// Через `secs` секунд ставит остановку (0 значит без ограничения по времени).
+/// Поток сам завершается, если остановку поставили раньше.
+pub fn spawn_limit(stop: &Stop, secs: u64) {
+    if secs == 0 {
+        return;
+    }
+    let stop = stop.clone();
+    std::thread::spawn(move || {
+        if sleep_ms(secs.saturating_mul(1000), &stop) {
+            stop.trigger();
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -325,6 +348,25 @@ mod tests {
         let r = run(&m, &mut inp, &stop, &mut fastrand::Rng::with_seed(1)).unwrap();
         assert!(r.stopped);
         assert!(inp.log.is_empty());
+    }
+
+    #[test]
+    fn limit_stops_a_long_macro() {
+        let m = mac(r#"{"repeat":0,"steps":[{"key":"w","hold":5},{"wait":20}]}"#);
+        let stop = Stop::new();
+        spawn_limit(&stop, 1);
+        let mut inp = Mock::default();
+        let started = Instant::now();
+        let r = run(&m, &mut inp, &stop, &mut fastrand::Rng::with_seed(1)).unwrap();
+        assert!(r.stopped);
+        assert!(started.elapsed() < Duration::from_millis(2500));
+    }
+
+    #[test]
+    fn click_macro_is_valid() {
+        let m = click_macro("left", Ms::Range([50, 100]), Ms::Fixed(30));
+        m.validate().unwrap();
+        assert_eq!(m.steps.len(), 2);
     }
 
     #[test]

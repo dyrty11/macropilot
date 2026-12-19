@@ -2,7 +2,7 @@ use eframe::egui::{self, Color32, CornerRadius, RichText};
 use macropilot::editor::{macro_from_rows, rows_from_macro, Kind, Row};
 use macropilot::keys::parse_key;
 use macropilot::model::{Macro, Ms};
-use macropilot::runner::afk_macro;
+use macropilot::runner::{afk_macro, click_macro};
 use macropilot::input_win::{active_window_title, Hotkeys};
 use macropilot::session::{RecordSession, RunSession};
 use macropilot::{record, store};
@@ -17,7 +17,7 @@ const CARD: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1e);
 const DEEP: Color32 = Color32::from_rgb(0x14, 0x14, 0x16);
 
 pub fn run() -> eframe::Result {
-    let mut viewport = egui::ViewportBuilder::default().with_inner_size([980.0, 640.0]).with_min_inner_size([760.0, 480.0]).with_title("MacroPilot");
+    let mut viewport = egui::ViewportBuilder::default().with_inner_size([980.0, 640.0]).with_min_inner_size([900.0, 520.0]).with_title("MacroPilot");
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/logo.png")) {
         viewport = viewport.with_icon(icon);
     }
@@ -29,6 +29,7 @@ pub fn run() -> eframe::Result {
 enum Tab {
     Macro,
     Afk,
+    Click,
 }
 
 enum Mode {
@@ -44,6 +45,12 @@ struct Afk {
     wiggle: bool,
 }
 
+struct Clicker {
+    button: String,
+    every: (u64, u64),
+    hold: (u64, u64),
+}
+
 struct App {
     dir: PathBuf,
     saved: Vec<String>,
@@ -52,6 +59,8 @@ struct App {
     rows: Vec<Row>,
     tab: Tab,
     afk: Afk,
+    clicker: Clicker,
+    minutes: u64,
     delay: u64,
     stop_key: String,
     start_key: String,
@@ -67,7 +76,27 @@ struct App {
     error: bool,
 }
 
+/// Берём системный Segoe UI: в нём есть кириллица и все значки, и окно выглядит как родное.
+/// Если шрифта нет, остаётся встроенный.
+fn fonts(ctx: &egui::Context) {
+    let mut defs = egui::FontDefinitions::default();
+    for path in [r"C:\Windows\Fonts\segoeui.ttf", r"C:\Windows\Fonts\seguisym.ttf"] {
+        if let Ok(bytes) = std::fs::read(path) {
+            let name = format!("sys-{path}");
+            defs.font_data.insert(name.clone(), std::sync::Arc::new(egui::FontData::from_owned(bytes)));
+            let fam = defs.families.entry(egui::FontFamily::Proportional).or_default();
+            if path.ends_with("segoeui.ttf") {
+                fam.insert(0, name);
+            } else {
+                fam.push(name);
+            }
+        }
+    }
+    ctx.set_fonts(defs);
+}
+
 fn style(ctx: &egui::Context) {
+    fonts(ctx);
     let mut v = egui::Visuals::dark();
     v.panel_fill = Color32::BLACK;
     v.window_fill = CARD;
@@ -110,6 +139,8 @@ impl App {
             rows: vec![Row::new(Kind::Key), Row::new(Kind::Wait)],
             tab: Tab::Macro,
             afk: Afk { key: "space".into(), every: (30, 60), hold: (50, 120), wiggle: false },
+            clicker: Clicker { button: "left".into(), every: (80, 120), hold: (20, 40) },
+            minutes: 0,
             delay: 3,
             stop_key: "f8".into(),
             start_key: "f9".into(),
@@ -125,6 +156,12 @@ impl App {
             error: false,
         };
         app.refresh_macro_keys();
+        // Для снимков экрана при проверке оформления: MACROPILOT_TAB=afk или click.
+        match std::env::var("MACROPILOT_TAB").as_deref() {
+            Ok("afk") => app.tab = Tab::Afk,
+            Ok("click") => app.tab = Tab::Click,
+            _ => {}
+        }
         app
     }
 
@@ -167,20 +204,20 @@ impl App {
         }
         let Some(vk) = self.stop_vk() else { return };
         let window = (!self.window.trim().is_empty()).then(|| self.window.trim().to_string());
-        self.mode = Mode::Run(RunSession::start(m, self.delay, vk, window));
+        self.mode = Mode::Run(RunSession::start(m, self.delay, vk, window, self.minutes * 60));
         self.say("Запуск...", false);
     }
 
     fn start_current(&mut self) {
-        let m = if self.tab == Tab::Afk {
-            afk_macro(
+        let m = match self.tab {
+            Tab::Afk => afk_macro(
                 self.afk.key.trim(),
                 Ms::Range([self.afk.every.0 * 1000, self.afk.every.1 * 1000]),
                 Ms::Range([self.afk.hold.0, self.afk.hold.1]),
                 self.afk.wiggle,
-            )
-        } else {
-            self.current_macro()
+            ),
+            Tab::Click => click_macro(&self.clicker.button, Ms::Range([self.clicker.every.0, self.clicker.every.1]), Ms::Range([self.clicker.hold.0, self.clicker.hold.1])),
+            Tab::Macro => self.current_macro(),
         };
         self.start_macro(m);
     }
@@ -281,12 +318,15 @@ fn range_edit(ui: &mut egui::Ui, v: &mut (u64, u64), unit: &str) {
     }
 }
 
-fn row_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
-    egui::ComboBox::from_id_salt(("kind", i)).width(130.0).selected_text(row.kind.label()).show_ui(ui, |ui| {
+fn kind_combo(ui: &mut egui::Ui, i: usize, row: &mut Row) {
+    egui::ComboBox::from_id_salt(("kind", i)).width(150.0).selected_text(row.kind.label()).show_ui(ui, |ui| {
         for k in Kind::ALL {
             ui.selectable_value(&mut row.kind, k, k.label());
         }
     });
+}
+
+fn row_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
     match row.kind {
         Kind::Key => {
             ui.add(egui::TextEdit::singleline(&mut row.key).desired_width(90.0));
@@ -334,6 +374,26 @@ fn row_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
     }
 }
 
+fn pill(ui: &mut egui::Ui, on: bool, text: &str) -> egui::Response {
+    let (fill, color) = if on { (BLUE, Color32::WHITE) } else { (Color32::from_rgb(0x2c, 0x2c, 0x30), Color32::from_gray(200)) };
+    ui.add(egui::Button::new(RichText::new(text).color(color).strong()).fill(fill).corner_radius(18).min_size(egui::vec2(0.0, 32.0)))
+}
+
+fn big_button(text: &str, fill: Color32, dark_text: bool) -> egui::Button<'static> {
+    let t = RichText::new(text.to_string()).strong().size(15.0);
+    egui::Button::new(if dark_text { t.color(Color32::BLACK) } else { t.color(Color32::WHITE) })
+        .fill(fill)
+        .corner_radius(22)
+        .min_size(egui::vec2(130.0, 40.0))
+}
+
+fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::new().fill(CARD).corner_radius(24).inner_margin(16.0).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        add(ui);
+    });
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
@@ -373,68 +433,83 @@ impl eframe::App for App {
             if let Mode::Run(s) = &self.mode {
                 let left = s.countdown.load(Ordering::Relaxed);
                 self.status = if left > 0 {
-                    format!("Старт через {left} с. Переключитесь в нужное окно. Стоп: {}", self.stop_key.to_uppercase())
+                    format!("Старт через {left} с. Переключитесь в нужное окно.")
                 } else {
-                    format!("Работает, действий: {}. Стоп: {}", s.steps.load(Ordering::Relaxed), self.stop_key.to_uppercase())
+                    format!("Работает, действий: {}", s.steps.load(Ordering::Relaxed))
                 };
                 self.error = false;
             }
         }
 
-        egui::Panel::bottom("bar").frame(egui::Frame::new().fill(DEEP).inner_margin(12.0)).show(ui, |ui| {
-            ui.horizontal_wrapped(|ui| {
+        // Нижняя панель: кнопки управления и настройки запуска.
+        egui::Panel::bottom("bar").frame(egui::Frame::new().fill(CARD).inner_margin(14.0)).show(ui, |ui| {
+            ui.horizontal(|ui| {
                 match &self.mode {
                     Mode::Idle => {
-                        if ui.add(egui::Button::new(RichText::new("▶ Запустить").strong()).fill(BLUE).corner_radius(20)).clicked() {
+                        if ui.add(big_button("Запустить", BLUE, false)).clicked() {
                             self.start_current();
                         }
-                        if ui.add(egui::Button::new("⏺ Записать").corner_radius(20)).clicked() {
+                        if ui.add(big_button("Записать", Color32::from_rgb(0x2c, 0x2c, 0x30), false)).clicked() {
                             self.start_record();
                         }
                     }
                     Mode::Run(s) => {
-                        if ui.add(egui::Button::new(RichText::new("■ Остановить").strong().color(Color32::BLACK)).fill(ORANGE).corner_radius(20)).clicked() {
+                        if ui.add(big_button("Остановить", ORANGE, true)).clicked() {
                             s.stop.trigger();
                         }
                     }
                     Mode::Rec(s) => {
-                        if ui.add(egui::Button::new(RichText::new("■ Закончить запись").strong().color(Color32::BLACK)).fill(ORANGE).corner_radius(20)).clicked() {
+                        if ui.add(big_button("Закончить запись", ORANGE, true)).clicked() {
                             s.stop.trigger();
                         }
                     }
                 }
-                ui.add_enabled_ui(!busy, |ui| {
+                let color = if self.error { ORANGE } else { Color32::from_gray(180) };
+                ui.add(egui::Label::new(RichText::new(&self.status).color(color)).wrap());
+            });
+            ui.add_enabled_ui(!busy, |ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label("Отсчёт");
                     ui.add(egui::DragValue::new(&mut self.delay).range(0..=60).suffix(" с"));
+                    ui.label("Стоп через");
+                    ui.add(egui::DragValue::new(&mut self.minutes).range(0..=100000).suffix(" мин")).on_hover_text("0 = работать, пока не остановите");
                     ui.label("Старт");
                     ui.add(egui::TextEdit::singleline(&mut self.start_key).desired_width(40.0));
-                    ui.label("Стоп");
+                    ui.label("Аварийный стоп");
                     ui.add(egui::TextEdit::singleline(&mut self.stop_key).desired_width(40.0));
-                    ui.label("Только в окне");
-                    ui.add(egui::TextEdit::singleline(&mut self.window).hint_text("часть названия, пусто = везде").desired_width(170.0));
+                    ui.label("Окно");
+                    ui.add(egui::TextEdit::singleline(&mut self.window).hint_text("часть названия окна").desired_width(190.0));
                     if ui.add_enabled(!self.grabbing, egui::Button::new("Взять окно")).on_hover_text("Через 3 секунды возьмёт название активного окна").clicked() {
                         self.grab_window(&ctx);
                     }
                 });
-                let color = if self.error { ORANGE } else { Color32::from_gray(170) };
-                ui.colored_label(color, &self.status);
             });
         });
 
-        egui::Panel::left("saved").default_size(210.0).frame(egui::Frame::new().fill(DEEP).inner_margin(12.0)).show(ui, |ui| {
-            ui.heading("Макросы");
+        // Левая панель: сохранённые макросы.
+        egui::Panel::left("saved").default_size(220.0).frame(egui::Frame::new().fill(DEEP).inner_margin(14.0)).show(ui, |ui| {
+            ui.label(RichText::new("MacroPilot").size(20.0).strong());
+            ui.add_space(4.0);
+            ui.label(RichText::new("Сохранённые макросы").weak());
             let mut open: Option<String> = None;
             let mut del: Option<String> = None;
             egui::ScrollArea::vertical().show(ui, |ui| {
                 if self.saved.is_empty() {
-                    ui.weak("Пока пусто. Сохраните макрос кнопкой справа.");
+                    ui.weak("Пока пусто. Соберите макрос и нажмите «Сохранить».");
                 }
                 for n in &self.saved {
+                    let on = *n == self.name;
+                    let key = self.macro_keys.iter().find(|(_, m)| m == n).and_then(|_| store::load(&self.dir, n).ok()).and_then(|m| m.hotkey);
                     ui.horizontal(|ui| {
-                        if ui.selectable_label(*n == self.name, n).clicked() {
+                        let label = match &key {
+                            Some(k) => format!("{n}  ({})", k.to_uppercase()),
+                            None => n.clone(),
+                        };
+                        let fill = if on { BLUE } else { CARD };
+                        if ui.add(egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(fill).corner_radius(16).min_size(egui::vec2(ui.available_width() - 34.0, 30.0))).clicked() {
                             open = Some(n.clone());
                         }
-                        if ui.small_button("×").on_hover_text("Удалить").clicked() {
+                        if ui.add(egui::Button::new("×").corner_radius(16).min_size(egui::vec2(26.0, 30.0))).on_hover_text("Удалить макрос").clicked() {
                             del = Some(n.clone());
                         }
                     });
@@ -450,15 +525,20 @@ impl eframe::App for App {
             }
         });
 
-        egui::CentralPanel::default().show(ui, |ui| {
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::BLACK).inner_margin(14.0)).show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.tab, Tab::Macro, "Макрос");
-                ui.selectable_value(&mut self.tab, Tab::Afk, "Анти-АФК");
+                for (t, label) in [(Tab::Macro, "Макрос"), (Tab::Afk, "Анти-АФК"), (Tab::Click, "Автокликер")] {
+                    if pill(ui, self.tab == t, label).clicked() {
+                        self.tab = t;
+                    }
+                }
             });
-            ui.separator();
+            ui.add_space(6.0);
             ui.add_enabled_ui(!busy, |ui| match self.tab {
-                Tab::Afk => {
+                Tab::Afk => card(ui, |ui| {
+                    ui.label(RichText::new("Анти-АФК").size(18.0).strong());
                     ui.label("Раз в случайный промежуток нажимает клавишу, чтобы игра и система не считали вас ушедшим.");
+                    ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.label("Клавиша");
                         ui.add(egui::TextEdit::singleline(&mut self.afk.key).desired_width(90.0));
@@ -475,55 +555,96 @@ impl eframe::App for App {
                         range_edit(ui, &mut self.afk.hold, " мс");
                     });
                     ui.checkbox(&mut self.afk.wiggle, "Ещё слегка двигать мышь туда и обратно");
+                    ui.add_space(4.0);
                     ui.weak("В онлайн-играх автоматические нажатия могут нарушать правила и вести к бану. Используйте в одиночных играх и для своих задач.");
-                }
-                Tab::Macro => {
+                }),
+                Tab::Click => card(ui, |ui| {
+                    ui.label(RichText::new("Автокликер").size(18.0).strong());
+                    ui.label("Кликает мышью в том месте, где стоит курсор, пока вы не остановите.");
+                    ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        ui.label("Название");
-                        ui.add(egui::TextEdit::singleline(&mut self.name).desired_width(220.0));
-                        ui.label("Кругов (0 = без конца)");
-                        ui.add(egui::DragValue::new(&mut self.repeat));
-                        ui.label("Клавиша запуска");
-                        ui.add(egui::TextEdit::singleline(&mut self.macro_hotkey).hint_text("например f10").desired_width(80.0))
-                            .on_hover_text("Запускает и останавливает этот макрос из любого окна, пока программа открыта. Не берите клавишу, которую макрос сам нажимает.");
-                        if !self.macro_hotkey.trim().is_empty() && parse_key(&self.macro_hotkey).is_err() {
-                            ui.colored_label(ORANGE, "нет такой клавиши");
-                        }
-                        if ui.button("Сохранить").clicked() {
-                            self.save();
-                        }
-                        if ui.button("Новый").clicked() {
-                            self.name = "Новый макрос".into();
-                            self.repeat = 0;
-                            self.rows = vec![Row::new(Kind::Key)];
+                        ui.label("Кнопка");
+                        for (v, t) in [("left", "левая"), ("right", "правая"), ("middle", "средняя")] {
+                            if pill(ui, self.clicker.button == v, t).clicked() {
+                                self.clicker.button = v.to_string();
+                            }
                         }
                     });
-                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label("Пауза между кликами");
+                        range_edit(ui, &mut self.clicker.every, " мс");
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("Держать кнопку");
+                        range_edit(ui, &mut self.clicker.hold, " мс");
+                    });
+                    ui.add_space(4.0);
+                    ui.weak("Паузу можно задать диапазоном: каждый раз берётся случайное значение из него.");
+                }),
+                Tab::Macro => {
+                    card(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label("Название");
+                            ui.add(egui::TextEdit::singleline(&mut self.name).desired_width(240.0));
+                            ui.label("Кругов");
+                            ui.add(egui::DragValue::new(&mut self.repeat)).on_hover_text("0 = без конца");
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui.add(egui::Button::new("Новый").corner_radius(16)).clicked() {
+                                    self.name = "Новый макрос".into();
+                                    self.repeat = 0;
+                                    self.macro_hotkey.clear();
+                                    self.rows = vec![Row::new(Kind::Key)];
+                                }
+                                if ui.add(egui::Button::new(RichText::new("Сохранить").strong()).fill(BLUE).corner_radius(16)).clicked() {
+                                    self.save();
+                                }
+                            });
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label("Клавиша запуска");
+                            ui.add(egui::TextEdit::singleline(&mut self.macro_hotkey).hint_text("например f10").desired_width(80.0))
+                                .on_hover_text("Запускает и останавливает этот макрос из любого окна, пока программа открыта. Не берите клавишу, которую макрос сам нажимает.");
+                            if !self.macro_hotkey.trim().is_empty() && parse_key(&self.macro_hotkey).is_err() {
+                                ui.colored_label(ORANGE, "нет такой клавиши");
+                            }
+                        });
+                    });
+                    ui.add_space(6.0);
                     let mut up = None;
                     let mut down = None;
                     let mut remove = None;
+                    let mut dup = None;
                     let n = self.rows.len();
                     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                         for (i, row) in self.rows.iter_mut().enumerate() {
-                            egui::Frame::new().fill(CARD).corner_radius(18).inner_margin(8.0).show(ui, |ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.label(RichText::new(format!("{}", i + 1)).weak());
-                                    row_edit(ui, i, row);
-                                    if ui.add_enabled(i > 0, egui::Button::new("↑")).clicked() {
-                                        up = Some(i);
-                                    }
-                                    if ui.add_enabled(i + 1 < n, egui::Button::new("↓")).clicked() {
-                                        down = Some(i);
-                                    }
-                                    if ui.button("×").on_hover_text("Удалить шаг").clicked() {
-                                        remove = Some(i);
-                                    }
+                            egui::Frame::new().fill(CARD).corner_radius(20).inner_margin(12.0).show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.label(RichText::new(format!("{}", i + 1)).strong().size(16.0).color(BLUE));
+                                    kind_combo(ui, i, row);
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if ui.add(egui::Button::new("Удалить").corner_radius(14)).clicked() {
+                                            remove = Some(i);
+                                        }
+                                        if ui.add(egui::Button::new("Копия").corner_radius(14)).on_hover_text("Дублировать шаг").clicked() {
+                                            dup = Some(i);
+                                        }
+                                        if ui.add_enabled(i + 1 < n, egui::Button::new("Ниже").corner_radius(14)).clicked() {
+                                            down = Some(i);
+                                        }
+                                        if ui.add_enabled(i > 0, egui::Button::new("Выше").corner_radius(14)).clicked() {
+                                            up = Some(i);
+                                        }
+                                    });
                                 });
+                                ui.horizontal_wrapped(|ui| row_edit(ui, i, row));
                             });
                         }
-                        ui.horizontal(|ui| {
+                        ui.add_space(4.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label("Добавить:");
                             for k in Kind::ALL {
-                                if ui.button(format!("+ {}", k.label())).clicked() {
+                                if ui.add(egui::Button::new(k.label()).corner_radius(16)).clicked() {
                                     self.rows.push(Row::new(k));
                                 }
                             }
@@ -534,6 +655,10 @@ impl eframe::App for App {
                     }
                     if let Some(i) = down {
                         self.rows.swap(i, i + 1);
+                    }
+                    if let Some(i) = dup {
+                        let r = self.rows[i].clone();
+                        self.rows.insert(i + 1, r);
                     }
                     if let Some(i) = remove {
                         self.rows.remove(i);

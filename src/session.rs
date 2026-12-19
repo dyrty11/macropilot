@@ -18,7 +18,7 @@ pub struct RunSession {
 }
 
 impl RunSession {
-    pub fn start(m: Macro, delay_secs: u64, stop_vk: u16, window: Option<String>) -> RunSession {
+    pub fn start(m: Macro, delay_secs: u64, stop_vk: u16, window: Option<String>, limit_secs: u64) -> RunSession {
         let stop = Stop::new();
         let countdown = Arc::new(AtomicU64::new(delay_secs));
         let steps = Arc::new(AtomicU64::new(0));
@@ -31,6 +31,7 @@ impl RunSession {
                 }
                 c.fetch_sub(1, Ordering::Relaxed);
             }
+            crate::runner::spawn_limit(&s, limit_secs);
             let mut rng = fastrand::Rng::new();
             let r = run_progress(&m, &mut WinInput { window }, &s, &mut rng, &p);
             s.trigger(); // остановить следящий поток

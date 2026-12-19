@@ -14,7 +14,9 @@
 - Логика: `cargo test --lib --no-default-features`.
 - Типы Windows-части и окна: `cargo check --features typecheck` (запускать программу так нельзя).
 - Настоящую сборку и тесты на Windows делает GitHub Actions (`build`, артефакт `macropilot-windows`); релиз по кнопке (`release`, ввод версии).
-- Из песочницы нельзя: менять настройки репозитория, скачивать артефакты Actions, пушить теги.
+- Оформление окна можно смотреть на снимке: Xvfb + mesa есть в песочнице. Нужна заглушка Windows-функций (небольшой C-файл с GetAsyncKeyState, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowTextW, MapVirtualKeyW, SendInput, SetConsoleCtrlHandler), сборка `RUSTFLAGS="-C link-arg=stub.o" CARGO_TARGET_DIR=/другая/папка cargo build --features typecheck --bin macropilot-gui`, запуск `DISPLAY=:99 LIBGL_ALWAYS_SOFTWARE=1`, снимок `import -window root`. Вкладку выбирает `MACROPILOT_TAB=afk|click`.
+- В окне не использовать значки Юникода (▶ ■ ↑ ↓): во встроенном шрифте их нет, получаются квадратики. Только текст. Шрифт Segoe UI подключается из `C:\Windows\Fonts`, если есть.
+- Из песочницы нельзя: менять настройки репозитория, скачивать артефакты Actions, пушить теги. Релиз можно запустить через `gh api -X POST repos/dyrty11/macropilot/actions/workflows/release.yml/dispatches -f ref=main -f inputs[version]=X.Y.Z`.
 
 ## Правила
 - Обходов античита не делаем (скрытие процесса, подмена ввода под драйвер и т. п.). Случайные паузы и диапазоны времени есть, это обычная функция. В README честно сказано про риск бана в онлайн-играх.
