@@ -2,6 +2,12 @@
 
 Программа для Windows: повторяет нажатия клавиш и мыши по макросу. Два файла без установки: `macropilot-gui.exe` (окно) и `macropilot.exe` (консоль).
 
+## Скачать и запустить
+
+1. Скачайте `MacroPilot-*-windows.zip` со страницы [Releases](https://github.com/dyrty11/macropilot/releases) и распакуйте в любую папку.
+2. Запустите `macropilot-gui.exe`. Установка не нужна. Windows может показать синее окно SmartScreen, потому что файл не подписан: «Подробнее» → «Выполнить в любом случае».
+3. Консольную версию запускайте из PowerShell: `.\macropilot.exe afk --delay 5`.
+
 ## Окно
 
 Запустите `macropilot-gui.exe`.
