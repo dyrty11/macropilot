@@ -73,7 +73,7 @@ pub fn to_steps(events: &[Raw]) -> Vec<Step> {
 }
 
 pub fn to_macro(name: &str, events: &[Raw]) -> Macro {
-    Macro { name: name.to_string(), repeat: 1, steps: to_steps(events) }
+    Macro { name: name.to_string(), repeat: 1, steps: to_steps(events), ..Macro::default() }
 }
 
 #[cfg(test)]
@@ -106,7 +106,7 @@ mod tests {
     #[test]
     fn overlapping_keys_and_missing_up() {
         let steps = to_steps(&[k(0, "shift", true), k(30, "a", true), k(60, "a", false), k(200, "shift", false), k(500, "x", true)]);
-        let m = Macro { name: String::new(), repeat: 1, steps };
+        let m = Macro { name: String::new(), repeat: 1, steps, ..Macro::default() };
         m.validate().unwrap();
         assert_eq!(m.steps.last().unwrap().key.as_deref(), Some("x"));
     }

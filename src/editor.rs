@@ -137,8 +137,9 @@ pub fn rows_from_macro(m: &Macro) -> Result<Vec<Row>, String> {
     m.steps.iter().enumerate().map(|(i, s)| Row::from_step(s).map_err(|e| format!("шаг {}: {e}", i + 1))).collect()
 }
 
-pub fn macro_from_rows(name: &str, repeat: u32, rows: &[Row]) -> Macro {
-    Macro { name: name.to_string(), repeat, steps: rows.iter().map(Row::to_step).collect() }
+pub fn macro_from_rows(name: &str, repeat: u32, hotkey: &str, rows: &[Row]) -> Macro {
+    let hotkey = Some(hotkey.trim().to_string()).filter(|h| !h.is_empty());
+    Macro { name: name.to_string(), repeat, hotkey, steps: rows.iter().map(Row::to_step).collect() }
 }
 
 #[cfg(test)]
@@ -154,7 +155,7 @@ mod tests {
         let rows = rows_from_macro(&m).unwrap();
         assert_eq!(rows.len(), 7);
         assert_eq!(rows[0].hold, (80, 160));
-        let back = macro_from_rows(&m.name, m.repeat, &rows);
+        let back = macro_from_rows(&m.name, m.repeat, "", &rows);
         let text = serde_json::to_string(&back).unwrap();
         let again = Macro::from_json(&text).unwrap();
         assert_eq!(serde_json::to_string(&again).unwrap(), text);

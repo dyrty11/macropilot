@@ -3,11 +3,11 @@ use macropilot::editor::{macro_from_rows, rows_from_macro, Kind, Row};
 use macropilot::keys::parse_key;
 use macropilot::model::{Macro, Ms};
 use macropilot::runner::afk_macro;
-use macropilot::input_win::{active_window_title, Hotkey};
+use macropilot::input_win::{active_window_title, Hotkeys};
 use macropilot::session::{RecordSession, RunSession};
 use macropilot::{record, store};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -58,8 +58,10 @@ struct App {
     window: String,
     grabbed: Arc<Mutex<Option<String>>>,
     grabbing: bool,
-    hit: Arc<AtomicBool>,
-    hotkey: Hotkey,
+    hits: Arc<Mutex<Vec<u16>>>,
+    hotkeys: Hotkeys,
+    macro_hotkey: String,
+    macro_keys: Vec<(u16, String)>,
     mode: Mode,
     status: String,
     error: bool,
@@ -92,13 +94,15 @@ impl App {
         style(ctx);
         let dir = store::default_dir();
         let saved = store::list(&dir);
-        let hit = Arc::new(AtomicBool::new(false));
-        let (h, c) = (hit.clone(), ctx.clone());
-        let hotkey = Hotkey::spawn(0x78, move || {
-            h.store(true, Ordering::SeqCst);
+        let hits = Arc::new(Mutex::new(Vec::new()));
+        let (h, c) = (hits.clone(), ctx.clone());
+        let hotkeys = Hotkeys::spawn(move |vk| {
+            if let Ok(mut q) = h.lock() {
+                q.push(vk);
+            }
             c.request_repaint();
         });
-        App {
+        let mut app = App {
             dir,
             saved,
             name: "Новый макрос".into(),
@@ -112,12 +116,29 @@ impl App {
             window: String::new(),
             grabbed: Arc::new(Mutex::new(None)),
             grabbing: false,
-            hit,
-            hotkey,
+            hits,
+            hotkeys,
+            macro_hotkey: String::new(),
+            macro_keys: Vec::new(),
             mode: Mode::Idle,
             status: "Готов. Старт и остановка: F9, аварийная остановка: F8.".into(),
             error: false,
-        }
+        };
+        app.refresh_macro_keys();
+        app
+    }
+
+    /// Читает сохранённые макросы и запоминает, какая клавиша какой запускает.
+    fn refresh_macro_keys(&mut self) {
+        self.macro_keys = self
+            .saved
+            .iter()
+            .filter_map(|n| {
+                let m = store::load(&self.dir, n).ok()?;
+                let vk = parse_key(m.hotkey.as_deref()?).ok()?.vk;
+                Some((vk, n.clone()))
+            })
+            .collect();
     }
 
     fn say(&mut self, text: impl Into<String>, error: bool) {
@@ -136,7 +157,7 @@ impl App {
     }
 
     fn current_macro(&self) -> Macro {
-        macro_from_rows(&self.name, self.repeat, &self.rows)
+        macro_from_rows(&self.name, self.repeat, &self.macro_hotkey, &self.rows)
     }
 
     fn start_macro(&mut self, m: Macro) {
@@ -218,6 +239,7 @@ impl App {
             Ok(n) => {
                 self.name = n.clone();
                 self.saved = store::list(&self.dir);
+                self.refresh_macro_keys();
                 self.say(format!("Сохранено: {n}"), false);
             }
             Err(e) => self.say(e, true),
@@ -229,6 +251,7 @@ impl App {
             Ok((m, rows)) => {
                 self.name = name.to_string();
                 self.repeat = m.repeat;
+                self.macro_hotkey = m.hotkey.clone().unwrap_or_default();
                 self.rows = rows;
                 self.tab = Tab::Macro;
                 self.say(format!("Открыт макрос «{name}»"), false);
@@ -241,6 +264,7 @@ impl App {
         match store::delete(&self.dir, name) {
             Ok(()) => {
                 self.saved = store::list(&self.dir);
+                self.refresh_macro_keys();
                 self.say(format!("Удалён макрос «{name}»"), false);
             }
             Err(e) => self.say(e, true),
@@ -314,13 +338,26 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll();
-        let vk = parse_key(&self.start_key).map(|k| k.vk).unwrap_or(0);
-        self.hotkey.vk.store(vk, Ordering::Relaxed);
-        if self.hit.swap(false, Ordering::SeqCst) {
+        let start_vk = parse_key(&self.start_key).map(|k| k.vk).unwrap_or(0);
+        let stop_vk = parse_key(&self.stop_key).map(|k| k.vk).unwrap_or(0);
+        let mut watched: Vec<u16> = self.macro_keys.iter().map(|(vk, _)| *vk).collect();
+        watched.push(start_vk);
+        watched.retain(|vk| *vk != 0 && *vk != stop_vk);
+        if let Ok(mut keys) = self.hotkeys.keys.lock() {
+            *keys = watched;
+        }
+        let hits: Vec<u16> = self.hits.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
+        for vk in hits {
             match &self.mode {
-                Mode::Idle => self.start_current(),
                 Mode::Run(s) => s.stop.trigger(),
                 Mode::Rec(s) => s.stop.trigger(),
+                Mode::Idle if vk == start_vk => self.start_current(),
+                Mode::Idle => {
+                    if let Some((_, name)) = self.macro_keys.iter().find(|(k, _)| *k == vk).cloned() {
+                        self.open(&name);
+                        self.start_current();
+                    }
+                }
             }
         }
         let taken = self.grabbed.lock().unwrap().take();
@@ -446,6 +483,12 @@ impl eframe::App for App {
                         ui.add(egui::TextEdit::singleline(&mut self.name).desired_width(220.0));
                         ui.label("Кругов (0 = без конца)");
                         ui.add(egui::DragValue::new(&mut self.repeat));
+                        ui.label("Клавиша запуска");
+                        ui.add(egui::TextEdit::singleline(&mut self.macro_hotkey).hint_text("например f10").desired_width(80.0))
+                            .on_hover_text("Запускает и останавливает этот макрос из любого окна, пока программа открыта. Не берите клавишу, которую макрос сам нажимает.");
+                        if !self.macro_hotkey.trim().is_empty() && parse_key(&self.macro_hotkey).is_err() {
+                            ui.colored_label(ORANGE, "нет такой клавиши");
+                        }
                         if ui.button("Сохранить").clicked() {
                             self.save();
                         }

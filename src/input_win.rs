@@ -201,28 +201,31 @@ pub fn record(stop: &Stop, stop_vk: u16) -> Vec<Raw> {
     events
 }
 
-/// Следит за клавишей запуска: по каждому нажатию вызывает `on_hit`. Код клавиши можно менять на ходу.
-pub struct Hotkey {
-    pub vk: std::sync::Arc<std::sync::atomic::AtomicU16>,
+/// Следит за набором клавиш запуска: по каждому нажатию вызывает `on_hit(код клавиши)`.
+/// Набор можно менять на ходу.
+pub struct Hotkeys {
+    pub keys: std::sync::Arc<std::sync::Mutex<Vec<u16>>>,
 }
 
-impl Hotkey {
-    pub fn spawn(vk: u16, on_hit: impl Fn() + Send + 'static) -> Hotkey {
-        use std::sync::atomic::{AtomicU16, Ordering};
-        let shared = std::sync::Arc::new(AtomicU16::new(vk));
+impl Hotkeys {
+    pub fn spawn(on_hit: impl Fn(u16) + Send + 'static) -> Hotkeys {
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u16>::new()));
         let s = shared.clone();
         std::thread::spawn(move || {
-            let mut was = false;
+            let mut down: std::collections::HashMap<u16, bool> = std::collections::HashMap::new();
             loop {
-                let code = s.load(Ordering::Relaxed);
-                let now = code != 0 && unsafe { GetAsyncKeyState(code as i32) } as u16 & 0x8000 != 0;
-                if now && !was {
-                    on_hit();
+                let list: Vec<u16> = s.lock().map(|g| g.clone()).unwrap_or_default();
+                down.retain(|vk, _| list.contains(vk));
+                for vk in list {
+                    let now = unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000 != 0;
+                    let was = down.insert(vk, now).unwrap_or(false);
+                    if now && !was {
+                        on_hit(vk);
+                    }
                 }
-                was = now;
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
         });
-        Hotkey { vk: shared }
+        Hotkeys { keys: shared }
     }
 }

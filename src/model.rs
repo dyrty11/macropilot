@@ -122,6 +122,9 @@ pub struct Macro {
     pub name: String,
     #[serde(default)]
     pub repeat: u32,
+    /// Клавиша, которая запускает и останавливает этот макрос из окна программы.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hotkey: Option<String>,
     pub steps: Vec<Step>,
 }
 
@@ -137,11 +140,18 @@ impl Macro {
         if self.steps.is_empty() {
             return Err("в макросе нет шагов".into());
         }
+        let hotkey = match self.hotkey.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
+            Some(h) => Some(crate::keys::parse_key(h).map_err(|e| format!("клавиша запуска: {e}"))?),
+            None => None,
+        };
         for (i, s) in self.steps.iter().enumerate() {
             let n = i + 1;
             match s.action().map_err(|e| format!("шаг {n}: {e}"))? {
                 Action::Key(k) => {
-                    crate::keys::parse_key(&k).map_err(|e| format!("шаг {n}: {e}"))?;
+                    let key = crate::keys::parse_key(&k).map_err(|e| format!("шаг {n}: {e}"))?;
+                    if hotkey == Some(key) {
+                        return Err(format!("шаг {n}: клавиша «{k}» уже запускает макрос, он сам себя остановит"));
+                    }
                 }
                 Action::Click(b) => {
                     crate::keys::parse_button(&b).map_err(|e| format!("шаг {n}: {e}"))?;
@@ -178,6 +188,15 @@ mod tests {
         assert!(Macro::from_json(r#"{"steps":[{"key":"нет"}]}"#).is_err());
         assert!(Macro::from_json(r#"{"steps":[{"key":"a","times":0}]}"#).is_err());
         assert!(Macro::from_json(r#"{"steps":[{"kye":"a"}]}"#).is_err());
+    }
+
+    #[test]
+    fn hotkey_rules() {
+        let ok = Macro::from_json(r#"{"hotkey":"f10","steps":[{"key":"a"}]}"#).unwrap();
+        assert_eq!(ok.hotkey.as_deref(), Some("f10"));
+        assert!(Macro::from_json(r#"{"hotkey":"нет","steps":[{"key":"a"}]}"#).is_err());
+        assert!(Macro::from_json(r#"{"hotkey":"A","steps":[{"key":"a"}]}"#).is_err());
+        assert!(Macro::from_json(r#"{"hotkey":"","steps":[{"key":"a"}]}"#).is_ok());
     }
 
     #[test]

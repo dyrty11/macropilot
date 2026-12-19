@@ -198,7 +198,7 @@ pub fn afk_macro(key: &str, every: Ms, hold: Ms, wiggle: bool) -> Macro {
         steps.push(Step { move_by: Some([-2, 0]), ..Step::default() });
     }
     steps.push(Step { wait: Some(every), ..Step::default() });
-    Macro { name: "anti-afk".into(), repeat: 0, steps }
+    Macro { name: "anti-afk".into(), repeat: 0, steps, ..Macro::default() }
 }
 
 #[cfg(test)]
