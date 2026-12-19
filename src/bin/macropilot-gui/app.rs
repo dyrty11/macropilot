@@ -3,10 +3,12 @@ use macropilot::editor::{macro_from_rows, rows_from_macro, Kind, Row};
 use macropilot::keys::parse_key;
 use macropilot::model::{Macro, Ms};
 use macropilot::runner::afk_macro;
+use macropilot::input_win::{active_window_title, Hotkey};
 use macropilot::session::{RecordSession, RunSession};
 use macropilot::{record, store};
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 const BLUE: Color32 = Color32::from_rgb(0x2d, 0x6e, 0xe6);
@@ -52,6 +54,12 @@ struct App {
     afk: Afk,
     delay: u64,
     stop_key: String,
+    start_key: String,
+    window: String,
+    grabbed: Arc<Mutex<Option<String>>>,
+    grabbing: bool,
+    hit: Arc<AtomicBool>,
+    hotkey: Hotkey,
     mode: Mode,
     status: String,
     error: bool,
@@ -84,6 +92,12 @@ impl App {
         style(ctx);
         let dir = store::default_dir();
         let saved = store::list(&dir);
+        let hit = Arc::new(AtomicBool::new(false));
+        let (h, c) = (hit.clone(), ctx.clone());
+        let hotkey = Hotkey::spawn(0x78, move || {
+            h.store(true, Ordering::SeqCst);
+            c.request_repaint();
+        });
         App {
             dir,
             saved,
@@ -94,8 +108,14 @@ impl App {
             afk: Afk { key: "space".into(), every: (30, 60), hold: (50, 120), wiggle: false },
             delay: 3,
             stop_key: "f8".into(),
+            start_key: "f9".into(),
+            window: String::new(),
+            grabbed: Arc::new(Mutex::new(None)),
+            grabbing: false,
+            hit,
+            hotkey,
             mode: Mode::Idle,
-            status: "Готов. Остановка в любой момент: F8.".into(),
+            status: "Готов. Старт и остановка: F9, аварийная остановка: F8.".into(),
             error: false,
         }
     }
@@ -125,8 +145,34 @@ impl App {
             return;
         }
         let Some(vk) = self.stop_vk() else { return };
-        self.mode = Mode::Run(RunSession::start(m, self.delay, vk));
+        let window = (!self.window.trim().is_empty()).then(|| self.window.trim().to_string());
+        self.mode = Mode::Run(RunSession::start(m, self.delay, vk, window));
         self.say("Запуск...", false);
+    }
+
+    fn start_current(&mut self) {
+        let m = if self.tab == Tab::Afk {
+            afk_macro(
+                self.afk.key.trim(),
+                Ms::Range([self.afk.every.0 * 1000, self.afk.every.1 * 1000]),
+                Ms::Range([self.afk.hold.0, self.afk.hold.1]),
+                self.afk.wiggle,
+            )
+        } else {
+            self.current_macro()
+        };
+        self.start_macro(m);
+    }
+
+    fn grab_window(&mut self, ctx: &egui::Context) {
+        self.grabbing = true;
+        self.say("Переключитесь на нужное окно: через 3 секунды возьму его название.", false);
+        let (slot, c) = (self.grabbed.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(3));
+            *slot.lock().unwrap() = Some(active_window_title());
+            c.request_repaint();
+        });
     }
 
     fn start_record(&mut self) {
@@ -268,6 +314,22 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll();
+        let vk = parse_key(&self.start_key).map(|k| k.vk).unwrap_or(0);
+        self.hotkey.vk.store(vk, Ordering::Relaxed);
+        if self.hit.swap(false, Ordering::SeqCst) {
+            match &self.mode {
+                Mode::Idle => self.start_current(),
+                Mode::Run(s) => s.stop.trigger(),
+                Mode::Rec(s) => s.stop.trigger(),
+            }
+        }
+        let taken = self.grabbed.lock().unwrap().take();
+        if let Some(t) = taken {
+            self.grabbing = false;
+            self.window = t;
+            let msg = format!("Окно: «{}»", self.window);
+            self.say(msg, false);
+        }
         let busy = !matches!(self.mode, Mode::Idle);
         if busy {
             ctx.request_repaint_after(Duration::from_millis(100));
@@ -287,17 +349,7 @@ impl eframe::App for App {
                 match &self.mode {
                     Mode::Idle => {
                         if ui.add(egui::Button::new(RichText::new("▶ Запустить").strong()).fill(BLUE).corner_radius(20)).clicked() {
-                            let m = if self.tab == Tab::Afk {
-                                afk_macro(
-                                    self.afk.key.trim(),
-                                    Ms::Range([self.afk.every.0 * 1000, self.afk.every.1 * 1000]),
-                                    Ms::Range([self.afk.hold.0, self.afk.hold.1]),
-                                    self.afk.wiggle,
-                                )
-                            } else {
-                                self.current_macro()
-                            };
-                            self.start_macro(m);
+                            self.start_current();
                         }
                         if ui.add(egui::Button::new("⏺ Записать").corner_radius(20)).clicked() {
                             self.start_record();
@@ -317,8 +369,15 @@ impl eframe::App for App {
                 ui.add_enabled_ui(!busy, |ui| {
                     ui.label("Отсчёт");
                     ui.add(egui::DragValue::new(&mut self.delay).range(0..=60).suffix(" с"));
-                    ui.label("Стоп-клавиша");
-                    ui.add(egui::TextEdit::singleline(&mut self.stop_key).desired_width(50.0));
+                    ui.label("Старт");
+                    ui.add(egui::TextEdit::singleline(&mut self.start_key).desired_width(40.0));
+                    ui.label("Стоп");
+                    ui.add(egui::TextEdit::singleline(&mut self.stop_key).desired_width(40.0));
+                    ui.label("Только в окне");
+                    ui.add(egui::TextEdit::singleline(&mut self.window).hint_text("часть названия, пусто = везде").desired_width(170.0));
+                    if ui.add_enabled(!self.grabbing, egui::Button::new("Взять окно")).on_hover_text("Через 3 секунды возьмёт название активного окна").clicked() {
+                        self.grab_window(&ctx);
+                    }
                 });
                 let color = if self.error { ORANGE } else { Color32::from_gray(170) };
                 ui.colored_label(color, &self.status);

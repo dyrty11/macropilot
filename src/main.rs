@@ -16,12 +16,15 @@ const EXAMPLE: &str = r#"{
 
 const HELP: &str = "MacroPilot: макросы для Windows
 
-  macropilot run макрос.json [--times N] [--delay СЕК] [--stop КЛАВИША]
+  macropilot run макрос.json [--times N] [--delay СЕК] [--stop КЛАВИША] [--window ТЕКСТ]
       выполнить макрос из файла (--times заменяет repeat, 0 значит без конца)
-  macropilot afk [--key space] [--every 30-60] [--hold 50-120] [--wiggle] [--delay СЕК] [--stop КЛАВИША]
+  macropilot afk [--key space] [--every 30-60] [--hold 50-120] [--wiggle] [--delay СЕК] [--stop КЛАВИША] [--window ТЕКСТ]
       анти-АФК: раз в случайные 30-60 секунд нажать клавишу
   macropilot keys       список имён клавиш
   macropilot example    пример макроса
+
+--window Название: нажимать только пока заголовок активного окна содержит этот текст,
+в остальное время макрос ждёт. Нужно, чтобы клавиши не уходили в браузер или чат.
 
 Остановка: клавиша F8 (меняется через --stop) работает в любом окне, в том числе в игре.
 Ещё работает Ctrl+C в консоли. При остановке зажатые клавиши и кнопки мыши отпускаются.
@@ -70,7 +73,7 @@ impl Opts {
 }
 
 #[cfg(any(windows, feature = "typecheck"))]
-fn execute(m: &Macro, delay: u64, stop_key: &str) -> Result<(), String> {
+fn execute(m: &Macro, delay: u64, stop_key: &str, window: Option<String>) -> Result<(), String> {
     use macropilot::input_win::{install_ctrl_c, spawn_stop_watcher, WinInput};
     use macropilot::runner::{run, sleep_ms, Stop};
     let stop_vk = parse_key(stop_key)?.vk;
@@ -87,7 +90,7 @@ fn execute(m: &Macro, delay: u64, stop_key: &str) -> Result<(), String> {
     }
     println!("Работаю.");
     let mut rng = fastrand::Rng::new();
-    let report = run(m, &mut WinInput, &stop, &mut rng)?;
+    let report = run(m, &mut WinInput { window }, &stop, &mut rng)?;
     println!(
         "{}: кругов {}, действий {}.",
         if report.stopped { "Остановлено" } else { "Готово" },
@@ -98,7 +101,7 @@ fn execute(m: &Macro, delay: u64, stop_key: &str) -> Result<(), String> {
 }
 
 #[cfg(not(any(windows, feature = "typecheck")))]
-fn execute(_m: &Macro, _delay: u64, _stop_key: &str) -> Result<(), String> {
+fn execute(_m: &Macro, _delay: u64, _stop_key: &str, _window: Option<String>) -> Result<(), String> {
     Err("MacroPilot работает только в Windows".into())
 }
 
@@ -114,7 +117,7 @@ fn go() -> Result<(), String> {
         "keys" => println!("{}", all_names().join(" ")),
         "example" => println!("{EXAMPLE}"),
         "run" => {
-            let o = Opts::parse(rest, &["times", "delay", "stop"])?;
+            let o = Opts::parse(rest, &["times", "delay", "stop", "window"])?;
             let path = o.rest.first().ok_or("укажите файл макроса: macropilot run макрос.json")?;
             let text = std::fs::read_to_string(path).map_err(|e| format!("не открыть {path}: {e}"))?;
             let mut m = Macro::from_json(&text)?;
@@ -122,10 +125,10 @@ fn go() -> Result<(), String> {
                 m.repeat = t.parse().map_err(|_| "--times: нужно целое число".to_string())?;
             }
             let delay = o.get("delay").map(|d| d.parse().map_err(|_| "--delay: нужно целое число секунд".to_string())).transpose()?;
-            execute(&m, delay.unwrap_or(3), o.get("stop").unwrap_or("f8"))?;
+            execute(&m, delay.unwrap_or(3), o.get("stop").unwrap_or("f8"), o.get("window").map(str::to_string))?;
         }
         "afk" => {
-            let o = Opts::parse(rest, &["key", "every", "hold", "delay", "stop"])?;
+            let o = Opts::parse(rest, &["key", "every", "hold", "delay", "stop", "window"])?;
             let key = o.get("key").unwrap_or("space");
             parse_key(key)?;
             let every = range(o.get("every").unwrap_or("30-60"), 1000)?;
@@ -135,7 +138,7 @@ fn go() -> Result<(), String> {
             }
             let delay = o.get("delay").map(|d| d.parse().map_err(|_| "--delay: нужно целое число секунд".to_string())).transpose()?;
             let m = afk_macro(key, every, hold, o.has("wiggle"));
-            execute(&m, delay.unwrap_or(3), o.get("stop").unwrap_or("f8"))?;
+            execute(&m, delay.unwrap_or(3), o.get("stop").unwrap_or("f8"), o.get("window").map(str::to_string))?;
         }
         other => return Err(format!("неизвестная команда «{other}», справка: macropilot help")),
     }

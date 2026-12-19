@@ -9,7 +9,29 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
 
-pub struct WinInput;
+/// `window`: если задано, нажатия идут только пока заголовок активного окна содержит этот текст.
+#[derive(Default)]
+pub struct WinInput {
+    pub window: Option<String>,
+}
+
+fn foreground_title() -> String {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW};
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() {
+            return String::new();
+        }
+        let mut buf = [0u16; 512];
+        let n = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        String::from_utf16_lossy(&buf[..n.max(0) as usize])
+    }
+}
+
+/// Название активного окна (для кнопки «взять окно» в программе).
+pub fn active_window_title() -> String {
+    foreground_title()
+}
 
 fn send(inputs: &[INPUT]) {
     unsafe {
@@ -82,6 +104,14 @@ impl Input for WinInput {
 
     fn scroll(&mut self, clicks: i32) {
         send(&[mouse(MOUSEEVENTF_WHEEL, 0, 0, clicks.saturating_mul(120))]);
+    }
+
+    fn active(&mut self) -> bool {
+        match &self.window {
+            None => true,
+            Some(w) if w.trim().is_empty() => true,
+            Some(w) => foreground_title().to_lowercase().contains(&w.trim().to_lowercase()),
+        }
     }
 }
 
@@ -169,4 +199,30 @@ pub fn record(stop: &Stop, stop_vk: u16) -> Vec<Raw> {
         }
     }
     events
+}
+
+/// Следит за клавишей запуска: по каждому нажатию вызывает `on_hit`. Код клавиши можно менять на ходу.
+pub struct Hotkey {
+    pub vk: std::sync::Arc<std::sync::atomic::AtomicU16>,
+}
+
+impl Hotkey {
+    pub fn spawn(vk: u16, on_hit: impl Fn() + Send + 'static) -> Hotkey {
+        use std::sync::atomic::{AtomicU16, Ordering};
+        let shared = std::sync::Arc::new(AtomicU16::new(vk));
+        let s = shared.clone();
+        std::thread::spawn(move || {
+            let mut was = false;
+            loop {
+                let code = s.load(Ordering::Relaxed);
+                let now = code != 0 && unsafe { GetAsyncKeyState(code as i32) } as u16 & 0x8000 != 0;
+                if now && !was {
+                    on_hit();
+                }
+                was = now;
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+        });
+        Hotkey { vk: shared }
+    }
 }

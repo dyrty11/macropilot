@@ -13,6 +13,10 @@ pub trait Input {
     fn move_by(&mut self, dx: i32, dy: i32);
     fn move_to(&mut self, x: i32, y: i32);
     fn scroll(&mut self, clicks: i32);
+    /// Можно ли сейчас нажимать. Если макрос привязан к окну игры, а активно другое окно, возвращает false.
+    fn active(&mut self) -> bool {
+        true
+    }
 }
 
 /// Флаг аварийной остановки. Его ставит нажатие стоп-клавиши, Ctrl+C или конец работы.
@@ -142,6 +146,12 @@ fn do_step<I: Input>(
         if stop.is_set() {
             return Ok(false);
         }
+        // Пауза, пока активно не то окно: макрос не должен жать клавиши в браузере или чате.
+        while !g.input.active() {
+            if !sleep_ms(100, stop) {
+                return Ok(false);
+            }
+        }
         match &action {
             Action::Key(name) => {
                 let key = parse_key(name)?;
@@ -265,6 +275,56 @@ mod tests {
         let mut inp = Mock::default();
         let r = run(&m, &mut inp, &stop, &mut fastrand::Rng::with_seed(1)).unwrap();
         assert!(r.stopped);
+    }
+
+    struct Gated {
+        open: Arc<AtomicBool>,
+        log: Vec<String>,
+    }
+    impl Input for Gated {
+        fn key(&mut self, k: Key, down: bool) {
+            self.log.push(format!("{:x} {}", k.vk, down));
+        }
+        fn button(&mut self, _: Button, _: bool) {}
+        fn move_by(&mut self, _: i32, _: i32) {}
+        fn move_to(&mut self, _: i32, _: i32) {}
+        fn scroll(&mut self, _: i32) {}
+        fn active(&mut self) -> bool {
+            self.open.load(Ordering::SeqCst)
+        }
+    }
+
+    #[test]
+    fn waits_while_window_is_inactive() {
+        let open = Arc::new(AtomicBool::new(false));
+        let o2 = open.clone();
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(250));
+            o2.store(true, Ordering::SeqCst);
+        });
+        let m = mac(r#"{"repeat":1,"steps":[{"key":"w","hold":1}]}"#);
+        let mut inp = Gated { open, log: vec![] };
+        let started = Instant::now();
+        let r = run(&m, &mut inp, &Stop::new(), &mut fastrand::Rng::with_seed(1)).unwrap();
+        t.join().unwrap();
+        assert!(!r.stopped);
+        assert!(started.elapsed() >= Duration::from_millis(250));
+        assert_eq!(inp.log, ["57 true", "57 false"]);
+    }
+
+    #[test]
+    fn stop_works_while_window_is_inactive() {
+        let m = mac(r#"{"repeat":1,"steps":[{"key":"w"}]}"#);
+        let stop = Stop::new();
+        let s2 = stop.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            s2.trigger();
+        });
+        let mut inp = Gated { open: Arc::new(AtomicBool::new(false)), log: vec![] };
+        let r = run(&m, &mut inp, &stop, &mut fastrand::Rng::with_seed(1)).unwrap();
+        assert!(r.stopped);
+        assert!(inp.log.is_empty());
     }
 
     #[test]
