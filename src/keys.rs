@@ -99,6 +99,19 @@ pub fn parse_key(name: &str) -> Result<Key, String> {
     Err(format!("неизвестная клавиша «{name}» (список: macropilot keys)"))
 }
 
+/// Сочетание через плюс: `ctrl+shift+c`. Одна клавиша тоже подходит.
+pub fn parse_combo(name: &str) -> Result<Vec<Key>, String> {
+    let parts: Vec<&str> = name.split('+').collect();
+    if parts.iter().any(|p| p.trim().is_empty()) {
+        return Err(format!("пустая клавиша в сочетании «{name}»"));
+    }
+    parts.iter().map(|p| parse_key(p)).collect()
+}
+
+pub fn is_modifier(name: &str) -> bool {
+    matches!(name, "shift" | "ctrl" | "alt" | "win")
+}
+
 pub fn parse_button(name: &str) -> Result<Button, String> {
     match name.trim().to_lowercase().as_str() {
         "left" | "l" | "лкм" => Ok(Button::Left),
@@ -143,6 +156,15 @@ mod tests {
         assert!(!parse_key("a").unwrap().extended);
         assert!(parse_key("").is_err());
         assert!(parse_key("абв").is_err());
+    }
+
+    #[test]
+    fn combos() {
+        let c = parse_combo("Ctrl+Shift+c").unwrap();
+        assert_eq!(c.iter().map(|k| k.vk).collect::<Vec<_>>(), [0x11, 0x10, 0x43]);
+        assert_eq!(parse_combo("space").unwrap().len(), 1);
+        assert!(parse_combo("ctrl+").is_err());
+        assert!(parse_combo("ctrl+нет").is_err());
     }
 
     #[test]

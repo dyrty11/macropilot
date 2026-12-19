@@ -50,6 +50,9 @@ pub struct Step {
     /// Нажать клавишу (имя клавиши).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// Напечатать текст (любые символы, раскладка не важна).
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
     /// Клик мышью: left, right, middle.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub click: Option<String>,
@@ -79,6 +82,7 @@ pub struct Step {
 #[derive(Clone, Debug)]
 pub enum Action {
     Key(String),
+    Type(String),
     Click(String),
     MoveBy(i32, i32),
     MoveTo(i32, i32),
@@ -91,6 +95,9 @@ impl Step {
         let mut found = Vec::new();
         if let Some(k) = &self.key {
             found.push(Action::Key(k.clone()));
+        }
+        if let Some(t) = &self.text {
+            found.push(Action::Type(t.clone()));
         }
         if let Some(c) = &self.click {
             found.push(Action::Click(c.clone()));
@@ -148,9 +155,14 @@ impl Macro {
             let n = i + 1;
             match s.action().map_err(|e| format!("шаг {n}: {e}"))? {
                 Action::Key(k) => {
-                    let key = crate::keys::parse_key(&k).map_err(|e| format!("шаг {n}: {e}"))?;
-                    if hotkey == Some(key) {
+                    let keys = crate::keys::parse_combo(&k).map_err(|e| format!("шаг {n}: {e}"))?;
+                    if hotkey.is_some_and(|h| keys.contains(&h)) {
                         return Err(format!("шаг {n}: клавиша «{k}» уже запускает макрос, он сам себя остановит"));
+                    }
+                }
+                Action::Type(t) => {
+                    if t.is_empty() {
+                        return Err(format!("шаг {n}: пустой текст"));
                     }
                 }
                 Action::Click(b) => {
@@ -188,6 +200,15 @@ mod tests {
         assert!(Macro::from_json(r#"{"steps":[{"key":"нет"}]}"#).is_err());
         assert!(Macro::from_json(r#"{"steps":[{"key":"a","times":0}]}"#).is_err());
         assert!(Macro::from_json(r#"{"steps":[{"kye":"a"}]}"#).is_err());
+    }
+
+    #[test]
+    fn combo_and_type_steps() {
+        let m = Macro::from_json(r#"{"steps":[{"key":"ctrl+shift+c"},{"type":"привет, world"}]}"#).unwrap();
+        assert_eq!(m.steps.len(), 2);
+        assert!(Macro::from_json(r#"{"steps":[{"key":"ctrl+"}]}"#).is_err());
+        assert!(Macro::from_json(r#"{"steps":[{"type":""}]}"#).is_err());
+        assert!(Macro::from_json(r#"{"hotkey":"f10","steps":[{"key":"ctrl+f10"}]}"#).is_err());
     }
 
     #[test]

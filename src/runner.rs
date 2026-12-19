@@ -1,6 +1,6 @@
 //! Выполнение макроса. Само нажатие делает `Input`, поэтому логику можно проверять без Windows.
 
-use crate::keys::{parse_button, parse_key, Button, Key};
+use crate::keys::{parse_button, parse_combo, Button, Key};
 use crate::model::{Action, Macro, Ms, Step};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -13,6 +13,8 @@ pub trait Input {
     fn move_by(&mut self, dx: i32, dy: i32);
     fn move_to(&mut self, x: i32, y: i32);
     fn scroll(&mut self, clicks: i32);
+    /// Напечатать один символ (любой, независимо от раскладки).
+    fn text_char(&mut self, _c: char) {}
     /// Можно ли сейчас нажимать. Если макрос привязан к окну игры, а активно другое окно, возвращает false.
     fn active(&mut self) -> bool {
         true
@@ -154,12 +156,30 @@ fn do_step<I: Input>(
         }
         match &action {
             Action::Key(name) => {
-                let key = parse_key(name)?;
-                g.key(key, true);
+                let keys = parse_combo(name)?;
+                for k in &keys {
+                    g.key(*k, true);
+                }
                 let ok = sleep_ms(hold.pick(rng), stop);
-                g.key(key, false);
+                for k in keys.iter().rev() {
+                    g.key(*k, false);
+                }
                 if !ok {
                     return Ok(false);
+                }
+            }
+            Action::Type(text) => {
+                let delay = step.hold.unwrap_or(Ms::Fixed(30));
+                for c in text.chars() {
+                    while !g.input.active() {
+                        if !sleep_ms(100, stop) {
+                            return Ok(false);
+                        }
+                    }
+                    g.input.text_char(c);
+                    if !sleep_ms(delay.pick(rng), stop) {
+                        return Ok(false);
+                    }
                 }
             }
             Action::Click(name) => {
@@ -248,6 +268,9 @@ mod tests {
         fn scroll(&mut self, n: i32) {
             self.log.push(format!("scroll {n}"));
         }
+        fn text_char(&mut self, c: char) {
+            self.log.push(format!("char {c}"));
+        }
     }
 
     fn mac(json: &str) -> Macro {
@@ -261,6 +284,23 @@ mod tests {
         let r = run(&m, &mut inp, &Stop::new(), &mut fastrand::Rng::with_seed(1)).unwrap();
         assert_eq!(r, Report { rounds: 2, steps: 8, stopped: false });
         assert_eq!(&inp.log[..6], ["key 57 down", "key 57 up", "btn Left down", "btn Left up", "move 5 6", "scroll -2"]);
+    }
+
+    #[test]
+    fn combo_presses_in_order_and_releases_reversed() {
+        let m = mac(r#"{"repeat":1,"steps":[{"key":"ctrl+shift+c","hold":1}]}"#);
+        let mut inp = Mock::default();
+        run(&m, &mut inp, &Stop::new(), &mut fastrand::Rng::with_seed(1)).unwrap();
+        assert_eq!(inp.log, ["key 11 down", "key 10 down", "key 43 down", "key 43 up", "key 10 up", "key 11 up"]);
+    }
+
+    #[test]
+    fn types_text() {
+        let m = mac(r#"{"repeat":1,"steps":[{"type":"aб!","hold":1}]}"#);
+        let mut inp = Mock::default();
+        let r = run(&m, &mut inp, &Stop::new(), &mut fastrand::Rng::with_seed(1)).unwrap();
+        assert_eq!(inp.log, ["char a", "char б", "char !"]);
+        assert_eq!(r.steps, 1);
     }
 
     #[test]

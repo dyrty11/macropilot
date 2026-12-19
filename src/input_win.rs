@@ -106,6 +106,17 @@ impl Input for WinInput {
         send(&[mouse(MOUSEEVENTF_WHEEL, 0, 0, clicks.saturating_mul(120))]);
     }
 
+    fn text_char(&mut self, c: char) {
+        let mut buf = [0u16; 2];
+        for unit in c.encode_utf16(&mut buf).iter().copied() {
+            let key = |flags| INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: 0, wScan: unit, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
+            };
+            send(&[key(KEYEVENTF_UNICODE), key(KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)]);
+        }
+    }
+
     fn active(&mut self) -> bool {
         match &self.window {
             None => true,

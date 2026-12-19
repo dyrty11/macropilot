@@ -1,6 +1,6 @@
 use eframe::egui::{self, Color32, CornerRadius, RichText};
 use macropilot::editor::{macro_from_rows, rows_from_macro, Kind, Row};
-use macropilot::keys::parse_key;
+use macropilot::keys::{parse_combo, parse_key};
 use macropilot::model::{Macro, Ms};
 use macropilot::runner::{afk_macro, click_macro};
 use macropilot::input_win::{active_window_title, Hotkeys};
@@ -379,11 +379,16 @@ fn kind_combo(ui: &mut egui::Ui, i: usize, row: &mut Row) {
 fn row_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
     match row.kind {
         Kind::Key => {
-            ui.add(egui::TextEdit::singleline(&mut row.key).desired_width(90.0));
-            if parse_key(&row.key).is_err() {
+            ui.add(egui::TextEdit::singleline(&mut row.key).desired_width(140.0).hint_text("w или ctrl+c"));
+            if parse_combo(&row.key).is_err() {
                 ui.colored_label(ORANGE, "нет такой клавиши");
             }
             ui.label("держать");
+            range_edit(ui, &mut row.hold, " мс");
+        }
+        Kind::Text => {
+            ui.add(egui::TextEdit::singleline(&mut row.text).desired_width(260.0));
+            ui.label("пауза между буквами");
             range_edit(ui, &mut row.hold, " мс");
         }
         Kind::Click => {

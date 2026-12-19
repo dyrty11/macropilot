@@ -5,6 +5,7 @@ use crate::model::{Macro, Ms, Step};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Key,
+    Text,
     Click,
     Move,
     MoveTo,
@@ -13,10 +14,11 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [Kind::Key, Kind::Click, Kind::Move, Kind::MoveTo, Kind::Scroll, Kind::Wait];
+    pub const ALL: [Kind; 7] = [Kind::Key, Kind::Text, Kind::Click, Kind::Move, Kind::MoveTo, Kind::Scroll, Kind::Wait];
     pub fn label(self) -> &'static str {
         match self {
             Kind::Key => "Клавиша",
+            Kind::Text => "Текст",
             Kind::Click => "Клик мыши",
             Kind::Move => "Сдвиг мыши",
             Kind::MoveTo => "Мышь в точку",
@@ -30,6 +32,7 @@ impl Kind {
 pub struct Row {
     pub kind: Kind,
     pub key: String,
+    pub text: String,
     pub button: String,
     pub x: i32,
     pub y: i32,
@@ -47,12 +50,13 @@ impl Row {
         Row {
             kind,
             key: "space".into(),
+            text: "привет".into(),
             button: "left".into(),
             x: 0,
             y: 0,
             scroll: -1,
             wait: (1000, 1000),
-            hold: (50, 50),
+            hold: if kind == Kind::Text { (30, 30) } else { (50, 50) },
             times: 1,
             every: 50,
         }
@@ -64,6 +68,10 @@ impl Row {
             crate::model::Action::Key(k) => {
                 r.kind = Kind::Key;
                 r.key = k;
+            }
+            crate::model::Action::Type(t) => {
+                r.kind = Kind::Text;
+                r.text = t;
             }
             crate::model::Action::Click(b) => {
                 r.kind = Kind::Click;
@@ -88,6 +96,9 @@ impl Row {
         if let Some(h) = s.hold {
             r.hold = pair(h);
         }
+        if r.kind == Kind::Text && s.hold.is_none() {
+            r.hold = (30, 30);
+        }
         r.times = s.times.unwrap_or(1);
         if let Some(e) = s.every {
             r.every = e.max();
@@ -99,6 +110,7 @@ impl Row {
         let mut s = Step::default();
         match self.kind {
             Kind::Key => s.key = Some(self.key.trim().to_string()),
+            Kind::Text => s.text = Some(self.text.clone()),
             Kind::Click => s.click = Some(self.button.clone()),
             Kind::Move => s.move_by = Some([self.x, self.y]),
             Kind::MoveTo => s.move_to = Some([self.x, self.y]),
@@ -107,8 +119,10 @@ impl Row {
         }
         if matches!(self.kind, Kind::Key | Kind::Click) && self.hold != (50, 50) {
             s.hold = Some(ms(self.hold));
+        } else if self.kind == Kind::Text && self.hold != (30, 30) {
+            s.hold = Some(ms(self.hold));
         }
-        if self.times > 1 {
+        if self.times > 1 && self.kind != Kind::Text {
             s.times = Some(self.times);
             if self.every != 50 {
                 s.every = Some(Ms::Fixed(self.every));
@@ -150,10 +164,11 @@ mod tests {
     fn roundtrip_through_json() {
         let src = r#"{"name":"t","repeat":3,"steps":[
             {"key":"w","hold":[80,160]},{"wait":[20,40]},{"click":"right","hold":70},
-            {"move":[3,-4]},{"move_to":[10,20]},{"scroll":-2},{"key":"e","times":3,"every":120}]}"#;
+            {"move":[3,-4]},{"move_to":[10,20]},{"scroll":-2},{"key":"e","times":3,"every":120},
+            {"key":"ctrl+shift+c"},{"type":"привет","hold":[20,40]}]}"#;
         let m = Macro::from_json(src).unwrap();
         let rows = rows_from_macro(&m).unwrap();
-        assert_eq!(rows.len(), 7);
+        assert_eq!(rows.len(), 9);
         assert_eq!(rows[0].hold, (80, 160));
         let back = macro_from_rows(&m.name, m.repeat, "", &rows);
         let text = serde_json::to_string(&back).unwrap();
