@@ -5,6 +5,7 @@ use macropilot::model::{Macro, Ms};
 use macropilot::runner::{afk_macro, click_macro};
 use macropilot::input_win::{active_window_title, Hotkeys};
 use macropilot::session::{RecordSession, RunSession};
+use macropilot::update::{self, Release};
 use macropilot::{record, store};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -45,6 +46,16 @@ struct Afk {
     wiggle: bool,
 }
 
+#[derive(Clone)]
+enum Upd {
+    Checking,
+    Latest,
+    Available(Release),
+    Installing,
+    Done(String),
+    Failed(String),
+}
+
 struct Clicker {
     button: String,
     every: (u64, u64),
@@ -67,6 +78,7 @@ struct App {
     window: String,
     grabbed: Arc<Mutex<Option<String>>>,
     grabbing: bool,
+    upd: Arc<Mutex<Upd>>,
     hits: Arc<Mutex<Vec<u16>>>,
     hotkeys: Hotkeys,
     macro_hotkey: String,
@@ -131,7 +143,11 @@ impl App {
             }
             c.request_repaint();
         });
+        if let Some(d) = update::install_dir() {
+            update::cleanup_old(&d);
+        }
         let mut app = App {
+            upd: Arc::new(Mutex::new(Upd::Checking)),
             dir,
             saved,
             name: "Новый макрос".into(),
@@ -156,6 +172,13 @@ impl App {
             error: false,
         };
         app.refresh_macro_keys();
+        if std::env::var("MACROPILOT_FAKE_UPDATE").is_ok() {
+            // Только для снимков экрана: показать окно обновления без обращения к GitHub.
+            let rel = Release { version: "9.9.9".into(), notes: "Что нового: пример текста из журнала изменений.".into(), zip_url: String::new(), sha_url: String::new() };
+            *app.upd.lock().unwrap() = Upd::Available(rel);
+        } else {
+            app.check_update(ctx);
+        }
         // Для снимков экрана при проверке оформления: MACROPILOT_TAB=afk или click.
         match std::env::var("MACROPILOT_TAB").as_deref() {
             Ok("afk") => app.tab = Tab::Afk,
@@ -176,6 +199,33 @@ impl App {
                 Some((vk, n.clone()))
             })
             .collect();
+    }
+
+    fn check_update(&self, ctx: &egui::Context) {
+        *self.upd.lock().unwrap() = Upd::Checking;
+        let (slot, c) = (self.upd.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let r = match update::check() {
+                Ok(Some(rel)) => Upd::Available(rel),
+                Ok(None) => Upd::Latest,
+                Err(e) => Upd::Failed(e),
+            };
+            *slot.lock().unwrap() = r;
+            c.request_repaint();
+        });
+    }
+
+    fn install_update(&self, rel: Release, ctx: &egui::Context) {
+        *self.upd.lock().unwrap() = Upd::Installing;
+        let (slot, c) = (self.upd.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let r = match update::install(&rel) {
+                Ok(_) => Upd::Done(rel.version),
+                Err(e) => Upd::Failed(e),
+            };
+            *slot.lock().unwrap() = r;
+            c.request_repaint();
+        });
     }
 
     fn say(&mut self, text: impl Into<String>, error: bool) {
@@ -490,6 +540,23 @@ impl eframe::App for App {
         egui::Panel::left("saved").default_size(220.0).frame(egui::Frame::new().fill(DEEP).inner_margin(14.0)).show(ui, |ui| {
             ui.label(RichText::new("MacroPilot").size(20.0).strong());
             ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(format!("Версия {}", update::VERSION)).weak());
+                let checking = matches!(*self.upd.lock().unwrap(), Upd::Checking | Upd::Installing);
+                if ui.add_enabled(!checking, egui::Button::new("Проверить").corner_radius(12)).on_hover_text("Спросить GitHub, есть ли новая версия").clicked() {
+                    self.check_update(&ctx);
+                }
+            });
+            let note = match &*self.upd.lock().unwrap() {
+                Upd::Checking => Some(("Проверяю обновления...".to_string(), false)),
+                Upd::Latest => Some(("Это последняя версия.".to_string(), false)),
+                Upd::Failed(e) => Some((format!("Обновления: {e}"), true)),
+                _ => None,
+            };
+            if let Some((t, bad)) = note {
+                ui.add(egui::Label::new(RichText::new(t).small().color(if bad { ORANGE } else { Color32::from_gray(120) })).wrap());
+            }
+            ui.add_space(8.0);
             ui.label(RichText::new("Сохранённые макросы").weak());
             let mut open: Option<String> = None;
             let mut del: Option<String> = None;
@@ -526,6 +593,37 @@ impl eframe::App for App {
         });
 
         egui::CentralPanel::default().frame(egui::Frame::new().fill(Color32::BLACK).inner_margin(14.0)).show(ui, |ui| {
+            let upd = self.upd.lock().unwrap().clone();
+            match upd {
+                Upd::Available(rel) => card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("Доступна версия {}", rel.version)).strong().size(16.0));
+                        if ui.add_enabled(!busy, egui::Button::new(RichText::new("Обновить").strong()).fill(BLUE).corner_radius(16)).clicked() {
+                            self.install_update(rel.clone(), &ctx);
+                        }
+                    });
+                    let notes: String = rel.notes.trim().chars().take(240).collect();
+                    if !notes.is_empty() {
+                        ui.weak(notes);
+                    }
+                }),
+                Upd::Installing => card(ui, |ui| {
+                    ui.label("Скачиваю и проверяю обновление...");
+                }),
+                Upd::Done(v) => card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("Версия {v} установлена.")).strong());
+                        if ui.add(egui::Button::new(RichText::new("Перезапустить").strong()).fill(BLUE).corner_radius(16)).clicked() {
+                            if let Some(exe) = update::exe_path() {
+                                let _ = std::process::Command::new(exe).spawn();
+                            }
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                    });
+                }),
+                _ => {}
+            }
+            ui.add_space(6.0);
             ui.horizontal(|ui| {
                 for (t, label) in [(Tab::Macro, "Макрос"), (Tab::Afk, "Анти-АФК"), (Tab::Click, "Автокликер")] {
                     if pill(ui, self.tab == t, label).clicked() {

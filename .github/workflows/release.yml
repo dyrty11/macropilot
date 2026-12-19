@@ -22,4 +22,7 @@ jobs:
           mkdir out
           cp target/release/macropilot.exe target/release/macropilot-gui.exe out/
           (cd out && 7z a ../MacroPilot-${{ inputs.version }}-windows.zip macropilot.exe macropilot-gui.exe)
-          gh release create "v${{ inputs.version }}" "MacroPilot-${{ inputs.version }}-windows.zip" --title "MacroPilot ${{ inputs.version }}" --notes "Окно (macropilot-gui.exe) и консоль (macropilot.exe). Остановка макроса: F8."
+          awk -v v="${{ inputs.version }}" '$0=="## " v {f=1; next} /^## /{f=0} f' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "MacroPilot ${{ inputs.version }}" > notes.md
+          sha256sum "MacroPilot-${{ inputs.version }}-windows.zip" > "MacroPilot-${{ inputs.version }}-windows.zip.sha256"
+          gh release create "v${{ inputs.version }}" "MacroPilot-${{ inputs.version }}-windows.zip" "MacroPilot-${{ inputs.version }}-windows.zip.sha256" --title "MacroPilot ${{ inputs.version }}" --notes-file notes.md

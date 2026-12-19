@@ -20,6 +20,9 @@ const HELP: &str = "MacroPilot: макросы для Windows
       выполнить макрос из файла (--times заменяет repeat, 0 значит без конца)
   macropilot afk [--key space] [--every 30-60] [--hold 50-120] [--wiggle] [--delay СЕК] [--stop КЛАВИША] [--window ТЕКСТ] [--minutes N]
       анти-АФК: раз в случайные 30-60 секунд нажать клавишу
+  macropilot update [--yes]
+      проверить обновление на GitHub; с --yes скачать, сверить SHA-256 и поставить
+  macropilot version    номер версии
   macropilot keys       список имён клавиш
   macropilot example    пример макроса
 
@@ -54,7 +57,7 @@ impl Opts {
                 if with_value.contains(&name) {
                     let v = it.next().ok_or(format!("после --{name} нужно значение"))?;
                     o.flags.push((name.to_string(), Some(v.clone())));
-                } else if name == "wiggle" {
+                } else if matches!(name, "wiggle" | "yes") {
                     o.flags.push((name.to_string(), None));
                 } else {
                     return Err(format!("неизвестный параметр --{name}"));
@@ -112,6 +115,9 @@ fn minutes(o: &Opts) -> Result<u64, String> {
 }
 
 fn go() -> Result<(), String> {
+    if let Some(dir) = macropilot::update::install_dir() {
+        macropilot::update::cleanup_old(&dir);
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let Some(cmd) = args.first() else {
         println!("{HELP}");
@@ -120,6 +126,23 @@ fn go() -> Result<(), String> {
     let rest = &args[1..];
     match cmd.as_str() {
         "help" | "--help" | "-h" => println!("{HELP}"),
+        "version" | "--version" | "-V" => println!("MacroPilot {}", macropilot::update::VERSION),
+        "update" => {
+            let o = Opts::parse(rest, &[])?;
+            println!("Установлена версия {}. Проверяю GitHub...", macropilot::update::VERSION);
+            match macropilot::update::check()? {
+                None => println!("Это последняя версия."),
+                Some(rel) => {
+                    println!("Доступна версия {}.\n{}", rel.version, rel.notes.trim());
+                    if o.has("yes") {
+                        let done = macropilot::update::install(&rel)?;
+                        println!("Обновлено: {}. Запустите программу заново.", done.join(", "));
+                    } else {
+                        println!("Чтобы поставить: macropilot update --yes");
+                    }
+                }
+            }
+        }
         "keys" => println!("{}", all_names().join(" ")),
         "example" => println!("{EXAMPLE}"),
         "run" => {
