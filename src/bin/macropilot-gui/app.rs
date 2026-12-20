@@ -660,7 +660,7 @@ impl eframe::App for App {
         });
 
         // Левая панель: сохранённые макросы.
-        egui::Panel::left("saved").default_size(220.0).frame(egui::Frame::new().fill(DEEP).inner_margin(14.0)).show(ui, |ui| {
+        egui::Panel::left("saved").resizable(false).exact_size(250.0).frame(egui::Frame::new().fill(DEEP).inner_margin(14.0)).show(ui, |ui| {
             ui.label(RichText::new("MacroPilot").size(20.0).strong());
             ui.add_space(4.0);
             ui.horizontal(|ui| {
@@ -732,6 +732,8 @@ impl eframe::App for App {
             let mut open: Option<String> = None;
             let mut del: Option<String> = None;
             egui::ScrollArea::vertical().show(ui, |ui| {
+                // Ширина кнопки считается один раз и с запасом: иначе содержимое чуть шире панели, и она растёт каждый кадр.
+                let btn_w = (ui.available_width() - 26.0 - ui.spacing().item_spacing.x - 6.0).max(60.0);
                 if self.saved.is_empty() {
                     ui.weak("Пока пусто. Соберите макрос и нажмите «Сохранить».");
                 }
@@ -749,7 +751,8 @@ impl eframe::App for App {
                                 egui::Button::new(RichText::new(label).color(Color32::WHITE))
                                     .fill(fill)
                                     .corner_radius(16)
-                                    .min_size(egui::vec2(ui.available_width() - 34.0, 30.0)),
+                                    .truncate()
+                                    .min_size(egui::vec2(btn_w, 30.0)),
                             )
                             .clicked()
                         {
