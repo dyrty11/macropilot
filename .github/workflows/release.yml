@@ -14,6 +14,16 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo test --release
       - run: cargo build --release
+      - name: Установщик
+        shell: bash
+        env:
+          INSTALLER_APP: macropilot
+          INSTALLER_VERSION: ${{ inputs.version }}
+        run: |
+          cargo test --release --manifest-path installer/Cargo.toml --lib
+          cargo build --release --manifest-path installer/Cargo.toml
+          cp installer/target/release/pilot-setup.exe MacroPilotSetup.exe
+          sha256sum MacroPilotSetup.exe > MacroPilotSetup.exe.sha256
       - name: Релиз с exe
         shell: bash
         env:
@@ -25,4 +35,4 @@ jobs:
           awk -v v="${{ inputs.version }}" '$0=="## " v {f=1; next} /^## /{f=0} f' CHANGELOG.md > notes.md
           [ -s notes.md ] || echo "MacroPilot ${{ inputs.version }}" > notes.md
           sha256sum "MacroPilot-${{ inputs.version }}-windows.zip" > "MacroPilot-${{ inputs.version }}-windows.zip.sha256"
-          gh release create "v${{ inputs.version }}" "MacroPilot-${{ inputs.version }}-windows.zip" "MacroPilot-${{ inputs.version }}-windows.zip.sha256" --title "MacroPilot ${{ inputs.version }}" --notes-file notes.md
+          gh release create "v${{ inputs.version }}" "MacroPilot-${{ inputs.version }}-windows.zip" "MacroPilot-${{ inputs.version }}-windows.zip.sha256" MacroPilotSetup.exe MacroPilotSetup.exe.sha256 --title "MacroPilot ${{ inputs.version }}" --notes-file notes.md

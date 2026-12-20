@@ -15,6 +15,9 @@
 - Шаги: `key` принимает сочетания через плюс (`parse_combo`), `type` печатает текст через `KEYEVENTF_UNICODE`.
 - Если макрос привязан к окну, `Input::active()` ставит его на паузу.
 
+- Установщик: `installer/` (отдельный пакет `pilot-setup`, не в workspace), один код для MacroPilot и FilePilot (`INSTALLER_APP`). Описание, флаги, устройство и проверка в `installer/README.md`. Его собирают `build.yml` (job `installer`) и `release.yml` (в релиз кладётся `MacroPilotSetup.exe` и `.sha256`). Логика (`plan.rs`, `archive.rs`, `worker.rs`) через трейт `Sys` проверяется тестами без Windows: `cd installer && cargo test --lib --no-default-features`. Проверка окна: Xvfb + заглушки (список в `installer/README.md`) и `PILOT_DEMO=...`.
+- FilePilot получает свой установщик через workflow `installer.yml` в репозитории dyrty11/filepilot: он берёт исходники из этого репозитория (закреплённый коммит), собирает `FilePilotInstaller.exe` и кладёт в релиз рядом с прежним `FilePilotSetup.exe` на Inno Setup. Прежний не заменён: встроенное обновление FilePilot запускает именно его (регулярка `FilePilotSetup-X.Y.Z.exe`, флаги `/SILENT /CLOSEAPPLICATIONS /NORESTART /RELAUNCH=1`); менять после проверки владельцем на Windows.
+
 ## Проверка без Windows (песочница Claude)
 - Логика: `cargo test --lib --no-default-features`.
 - Перед коммитом: `cargo fmt` (rustfmt.toml, ширина 160) и `cargo clippy --features typecheck --all-targets -- -D warnings`.
@@ -32,5 +35,5 @@
 
 ## Не сделано
 - Проверка на настоящей Windows (владелец проверяет сам; трей, автозапуск и запись видны только там).
-- Условия вида «если, иначе» и вложенные блоки (есть только «Ждать цвет»), поиск картинки на экране, английский интерфейс, подпись exe и установщик.
+- Условия вида «если, иначе» и вложенные блоки (есть только «Ждать цвет»), поиск картинки на экране, английский интерфейс программы (у установщика он есть), подпись exe.
 - Страница MacroPilot на сайте dyrty11.github.io.

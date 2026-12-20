@@ -1,0 +1,53 @@
+[package]
+name = "pilot-setup"
+version = "0.1.0"
+edition = "2021"
+description = "Свой установщик для MacroPilot и FilePilot: скачивает релиз, проверяет SHA-256, ставит без прав администратора, умеет удалять и откатываться"
+license = "MIT"
+
+# Отдельный пакет: не входит в сборку MacroPilot.
+[workspace]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11.3"
+zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
+windows-sys = { version = "0.101", features = [
+  "Win32_Foundation",
+  "Win32_Globalization",
+  "Win32_Security",
+  "Win32_System_Com",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_Registry",
+  "Win32_System_Threading",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"], optional = true }
+
+[features]
+default = ["gui"]
+gui = ["dep:eframe"]
+# Проверка Windows-части на Linux (cargo check --features typecheck). Запускать так программу нельзя.
+typecheck = ["gui", "eframe/x11"]
+
+[[bin]]
+name = "pilot-setup"
+path = "src/main.rs"
+required-features = ["gui"]
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+panic = "abort"
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[target.'cfg(windows)'.dependencies]
+ureq = { version = "3", default-features = false, features = ["native-tls", "gzip"] }
+
+[target."cfg(not(windows))".dependencies]
+ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
