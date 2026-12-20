@@ -23,7 +23,7 @@ pub fn create(hub: Arc<Mutex<Hub>>) -> Option<Tray> {
     menu.append(&quit).ok()?;
     let (open_id, quit_id) = (open.id().clone(), quit.id().clone());
 
-    MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
+    MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
         if e.id == open_id {
             macropilot::sys_win::show_main_window();
         } else if e.id == quit_id {
@@ -36,7 +36,7 @@ pub fn create(hub: Arc<Mutex<Hub>>) -> Option<Tray> {
             std::thread::sleep(std::time::Duration::from_millis(200));
             std::process::exit(0);
         }
-    }));
+    })));
     TrayIconEvent::set_event_handler(Some(|e: TrayIconEvent| {
         if let TrayIconEvent::DoubleClick { button: MouseButton::Left, .. } = e {
             macropilot::sys_win::show_main_window();
