@@ -59,11 +59,7 @@ pub fn parse_release(json: &str) -> Result<Release, String> {
     if parse_version(&r.tag_name).is_none() {
         return Err(format!("странный номер версии «{}»", r.tag_name));
     }
-    let zip = r
-        .assets
-        .iter()
-        .find(|a| a.name.ends_with("-windows.zip"))
-        .ok_or("в релизе нет архива для Windows")?;
+    let zip = r.assets.iter().find(|a| a.name.ends_with("-windows.zip")).ok_or("в релизе нет архива для Windows")?;
     let sha_name = format!("{}.sha256", zip.name);
     let sha = r.assets.iter().find(|a| a.name == sha_name).ok_or("в релизе нет контрольной суммы, обновите вручную")?;
     for a in [zip, sha] {
@@ -82,17 +78,14 @@ pub fn parse_release(json: &str) -> Result<Release, String> {
 fn agent() -> ureq::Agent {
     let cfg = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(90))).user_agent(format!("MacroPilot/{VERSION}"));
     #[cfg(windows)]
-    let cfg = cfg.tls_config(
-        ureq::tls::TlsConfig::builder()
-            .provider(ureq::tls::TlsProvider::NativeTls)
-            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-            .build(),
-    );
+    let cfg =
+        cfg.tls_config(ureq::tls::TlsConfig::builder().provider(ureq::tls::TlsProvider::NativeTls).root_certs(ureq::tls::RootCerts::PlatformVerifier).build());
     cfg.build().into()
 }
 
 fn fetch(url: &str, limit: u64) -> Result<Vec<u8>, String> {
-    let mut resp = agent().get(url).header("Accept", "application/vnd.github+json, application/octet-stream").call().map_err(|e| format!("нет связи с GitHub: {e}"))?;
+    let mut resp =
+        agent().get(url).header("Accept", "application/vnd.github+json, application/octet-stream").call().map_err(|e| format!("нет связи с GitHub: {e}"))?;
     resp.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| format!("не скачать: {e}"))
 }
 
@@ -287,7 +280,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("macropilot-gui.exe"), b"old-gui").unwrap();
-        let files: HashMap<String, Vec<u8>> = [("macropilot-gui.exe".to_string(), b"new-gui".to_vec()), ("macropilot.exe".to_string(), b"new-cli".to_vec())].into();
+        let files: HashMap<String, Vec<u8>> =
+            [("macropilot-gui.exe".to_string(), b"new-gui".to_vec()), ("macropilot.exe".to_string(), b"new-cli".to_vec())].into();
         let done = apply(&dir, &files).unwrap();
         assert_eq!(done, ["macropilot-gui.exe"]);
         assert_eq!(std::fs::read(dir.join("macropilot-gui.exe")).unwrap(), b"new-gui");

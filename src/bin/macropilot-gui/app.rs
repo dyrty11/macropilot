@@ -1,10 +1,13 @@
+use crate::tray::{self, Tray};
 use eframe::egui::{self, Color32, CornerRadius, RichText};
 use macropilot::editor::{macro_from_rows, rows_from_macro, Kind, Row};
+use macropilot::input_win::{active_window_title, Hotkeys};
 use macropilot::keys::{parse_combo, parse_key};
 use macropilot::model::{Macro, Ms};
 use macropilot::runner::{afk_macro, click_macro};
-use macropilot::input_win::{active_window_title, Hotkeys};
-use macropilot::session::{RecordSession, RunSession};
+use macropilot::session::{Hub, RecordSession};
+use macropilot::settings::{self, Settings};
+use macropilot::sys_win;
 use macropilot::update::{self, Release};
 use macropilot::{record, store};
 use std::path::PathBuf;
@@ -18,9 +21,17 @@ const CARD: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1e);
 const DEEP: Color32 = Color32::from_rgb(0x14, 0x14, 0x16);
 
 pub fn run() -> eframe::Result {
+    let minimized = std::env::args().any(|a| a == "--minimized");
+    let to_tray = settings::load(&settings::default_path()).to_tray;
     let mut viewport = egui::ViewportBuilder::default().with_inner_size([980.0, 640.0]).with_min_inner_size([900.0, 520.0]).with_title("MacroPilot");
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/logo.png")) {
         viewport = viewport.with_icon(icon);
+    }
+    if minimized {
+        // Запуск вместе с Windows: сразу в трей, а без трея свернём окно после первого кадра.
+        if to_tray {
+            viewport = viewport.with_visible(false);
+        }
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     eframe::run_native("MacroPilot", options, Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx)))))
@@ -35,7 +46,6 @@ enum Tab {
 
 enum Mode {
     Idle,
-    Run(RunSession),
     Rec(RecordSession),
 }
 
@@ -78,8 +88,15 @@ struct App {
     window: String,
     grabbed: Arc<Mutex<Option<String>>>,
     grabbing: bool,
+    settings_path: PathBuf,
+    minimize_once: bool,
+    saved_settings: Settings,
+    to_tray: bool,
+    tray: Option<Tray>,
+    autostart: bool,
+    elevated: bool,
     upd: Arc<Mutex<Upd>>,
-    hits: Arc<Mutex<Vec<u16>>>,
+    hub: Arc<Mutex<Hub>>,
     hotkeys: Hotkeys,
     macro_hotkey: String,
     macro_keys: Vec<(u16, String)>,
@@ -135,11 +152,12 @@ impl App {
         style(ctx);
         let dir = store::default_dir();
         let saved = store::list(&dir);
-        let hits = Arc::new(Mutex::new(Vec::new()));
-        let (h, c) = (hits.clone(), ctx.clone());
+        // Клавиши запуска обрабатывает поток, а не окно: работают и при свёрнутом окне.
+        let hub = Arc::new(Mutex::new(Hub::default()));
+        let (h, c) = (hub.clone(), ctx.clone());
         let hotkeys = Hotkeys::spawn(move |vk| {
-            if let Ok(mut q) = h.lock() {
-                q.push(vk);
+            if let Ok(mut hub) = h.lock() {
+                hub.hit(vk);
             }
             c.request_repaint();
         });
@@ -147,6 +165,13 @@ impl App {
             update::cleanup_old(&d);
         }
         let mut app = App {
+            settings_path: settings::default_path(),
+            minimize_once: false,
+            saved_settings: Settings::default(),
+            to_tray: false,
+            tray: None,
+            autostart: sys_win::autostart_enabled(),
+            elevated: sys_win::is_elevated(),
             upd: Arc::new(Mutex::new(Upd::Checking)),
             dir,
             saved,
@@ -163,7 +188,7 @@ impl App {
             window: String::new(),
             grabbed: Arc::new(Mutex::new(None)),
             grabbing: false,
-            hits,
+            hub,
             hotkeys,
             macro_hotkey: String::new(),
             macro_keys: Vec::new(),
@@ -172,9 +197,21 @@ impl App {
             error: false,
         };
         app.refresh_macro_keys();
+        let loaded = settings::load(&app.settings_path);
+        app.minimize_once = std::env::args().any(|a| a == "--minimized") && !loaded.to_tray;
+        app.apply_settings(&loaded);
+        app.saved_settings = loaded;
+        if app.to_tray {
+            app.tray = tray::create(app.hub.clone());
+        }
         if std::env::var("MACROPILOT_FAKE_UPDATE").is_ok() {
             // Только для снимков экрана: показать окно обновления без обращения к GitHub.
-            let rel = Release { version: "9.9.9".into(), notes: "Что нового: пример текста из журнала изменений.".into(), zip_url: String::new(), sha_url: String::new() };
+            let rel = Release {
+                version: "9.9.9".into(),
+                notes: "Что нового: пример текста из журнала изменений.".into(),
+                zip_url: String::new(),
+                sha_url: String::new(),
+            };
             *app.upd.lock().unwrap() = Upd::Available(rel);
         } else {
             app.check_update(ctx);
@@ -190,15 +227,67 @@ impl App {
 
     /// Читает сохранённые макросы и запоминает, какая клавиша какой запускает.
     fn refresh_macro_keys(&mut self) {
-        self.macro_keys = self
-            .saved
-            .iter()
-            .filter_map(|n| {
-                let m = store::load(&self.dir, n).ok()?;
-                let vk = parse_key(m.hotkey.as_deref()?).ok()?.vk;
-                Some((vk, n.clone()))
-            })
-            .collect();
+        let mut keys = Vec::new();
+        let mut by_key = Vec::new();
+        for n in &self.saved {
+            let Ok(m) = store::load(&self.dir, n) else { continue };
+            let Some(vk) = m.hotkey.as_deref().and_then(|h| parse_key(h).ok()).map(|k| k.vk) else { continue };
+            keys.push((vk, n.clone()));
+            by_key.push((vk, m));
+        }
+        self.macro_keys = keys;
+        self.hub.lock().unwrap().by_key = by_key;
+    }
+
+    fn apply_settings(&mut self, s: &Settings) {
+        self.tab = match s.tab.as_str() {
+            "afk" => Tab::Afk,
+            "click" => Tab::Click,
+            _ => Tab::Macro,
+        };
+        self.start_key = s.start_key.clone();
+        self.stop_key = s.stop_key.clone();
+        self.window = s.window.clone();
+        self.delay = s.delay;
+        self.minutes = s.minutes;
+        self.afk = Afk { key: s.afk_key.clone(), every: s.afk_every, hold: s.afk_hold, wiggle: s.afk_wiggle };
+        self.clicker = Clicker { button: s.click_button.clone(), every: s.click_every, hold: s.click_hold };
+        self.to_tray = s.to_tray;
+    }
+
+    fn to_settings(&self) -> Settings {
+        Settings {
+            tab: match self.tab {
+                Tab::Macro => "macro",
+                Tab::Afk => "afk",
+                Tab::Click => "click",
+            }
+            .into(),
+            start_key: self.start_key.clone(),
+            stop_key: self.stop_key.clone(),
+            window: self.window.clone(),
+            delay: self.delay,
+            minutes: self.minutes,
+            afk_key: self.afk.key.clone(),
+            afk_every: self.afk.every,
+            afk_hold: self.afk.hold,
+            afk_wiggle: self.afk.wiggle,
+            click_button: self.clicker.button.clone(),
+            click_every: self.clicker.every,
+            click_hold: self.clicker.hold,
+            to_tray: self.to_tray,
+        }
+    }
+
+    /// Сохраняет настройки, если они изменились.
+    fn persist_settings(&mut self) {
+        let now = self.to_settings();
+        if now != self.saved_settings {
+            if let Err(e) = settings::save(&self.settings_path, &now) {
+                self.say(e, true);
+            }
+            self.saved_settings = now;
+        }
     }
 
     fn check_update(&self, ctx: &egui::Context) {
@@ -247,29 +336,46 @@ impl App {
         macro_from_rows(&self.name, self.repeat, &self.macro_hotkey, &self.rows)
     }
 
-    fn start_macro(&mut self, m: Macro) {
-        if let Err(e) = m.validate() {
-            self.say(e, true);
-            return;
-        }
-        let Some(vk) = self.stop_vk() else { return };
-        let window = (!self.window.trim().is_empty()).then(|| self.window.trim().to_string());
-        self.mode = Mode::Run(RunSession::start(m, self.delay, vk, window, self.minutes * 60));
-        self.say("Запуск...", false);
-    }
-
-    fn start_current(&mut self) {
-        let m = match self.tab {
+    /// Макрос того, что открыто сейчас: вкладка «Макрос», «Анти-АФК» или «Автокликер».
+    fn tab_macro(&self) -> Macro {
+        match self.tab {
             Tab::Afk => afk_macro(
                 self.afk.key.trim(),
                 Ms::Range([self.afk.every.0 * 1000, self.afk.every.1 * 1000]),
                 Ms::Range([self.afk.hold.0, self.afk.hold.1]),
                 self.afk.wiggle,
             ),
-            Tab::Click => click_macro(&self.clicker.button, Ms::Range([self.clicker.every.0, self.clicker.every.1]), Ms::Range([self.clicker.hold.0, self.clicker.hold.1])),
+            Tab::Click => click_macro(
+                &self.clicker.button,
+                Ms::Range([self.clicker.every.0, self.clicker.every.1]),
+                Ms::Range([self.clicker.hold.0, self.clicker.hold.1]),
+            ),
             Tab::Macro => self.current_macro(),
-        };
-        self.start_macro(m);
+        }
+    }
+
+    /// Передаёт потоку клавиш актуальные настройки.
+    fn sync_hub(&self) {
+        let mut hub = self.hub.lock().unwrap();
+        hub.start = Some(self.tab_macro());
+        hub.start_vk = parse_key(&self.start_key).map(|k| k.vk).unwrap_or(0);
+        hub.stop_vk = parse_key(&self.stop_key).map(|k| k.vk).unwrap_or(0);
+        hub.delay = self.delay;
+        hub.window = (!self.window.trim().is_empty()).then(|| self.window.trim().to_string());
+        hub.limit_secs = self.minutes * 60;
+    }
+
+    fn start_current(&mut self) {
+        if self.stop_vk().is_none() {
+            return;
+        }
+        self.sync_hub();
+        let m = self.tab_macro();
+        let r = self.hub.lock().unwrap().launch(m);
+        match r {
+            Ok(()) => self.say("Запуск...", false),
+            Err(e) => self.say(e, true),
+        }
     }
 
     fn grab_window(&mut self, ctx: &egui::Context) {
@@ -290,33 +396,32 @@ impl App {
     }
 
     fn poll(&mut self) {
-        let finished = match &self.mode {
-            Mode::Run(s) => s.is_finished(),
-            Mode::Rec(s) => s.is_finished(),
-            Mode::Idle => false,
+        let finished = {
+            let mut hub = self.hub.lock().unwrap();
+            hub.reap();
+            hub.finished.take()
         };
-        if !finished {
+        match finished {
+            Some(Ok(r)) => self.say(format!("{}: кругов {}, действий {}.", if r.stopped { "Остановлено" } else { "Готово" }, r.rounds, r.steps), false),
+            Some(Err(e)) => self.say(e, true),
+            None => {}
+        }
+        let rec_done = matches!(&self.mode, Mode::Rec(s) if s.is_finished());
+        if !rec_done {
             return;
         }
-        match std::mem::replace(&mut self.mode, Mode::Idle) {
-            Mode::Run(s) => match s.finish() {
-                Ok(r) => self.say(format!("{}: кругов {}, действий {}.", if r.stopped { "Остановлено" } else { "Готово" }, r.rounds, r.steps), false),
-                Err(e) => self.say(e, true),
-            },
-            Mode::Rec(s) => {
-                let events = s.finish();
-                let m = record::to_macro(&self.name, &events);
-                let n = m.steps.len();
-                match rows_from_macro(&m) {
-                    Ok(rows) => {
-                        self.rows.extend(rows);
-                        self.tab = Tab::Macro;
-                        self.say(format!("Записано шагов: {n}. Они добавлены в конец макроса."), false);
-                    }
-                    Err(e) => self.say(e, true),
+        if let Mode::Rec(s) = std::mem::replace(&mut self.mode, Mode::Idle) {
+            let events = s.finish();
+            let m = record::to_macro(&self.name, &events);
+            let n = m.steps.len();
+            match rows_from_macro(&m) {
+                Ok(rows) => {
+                    self.rows.extend(rows);
+                    self.tab = Tab::Macro;
+                    self.say(format!("Записано шагов: {n}. Они добавлены в конец макроса."), false);
                 }
+                Err(e) => self.say(e, true),
             }
-            Mode::Idle => {}
         }
     }
 
@@ -392,15 +497,18 @@ fn row_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
             range_edit(ui, &mut row.hold, " мс");
         }
         Kind::Click => {
-            egui::ComboBox::from_id_salt(("btn", i)).width(110.0).selected_text(match row.button.as_str() {
-                "right" => "правая",
-                "middle" => "средняя",
-                _ => "левая",
-            }).show_ui(ui, |ui| {
-                ui.selectable_value(&mut row.button, "left".to_string(), "левая");
-                ui.selectable_value(&mut row.button, "right".to_string(), "правая");
-                ui.selectable_value(&mut row.button, "middle".to_string(), "средняя");
-            });
+            egui::ComboBox::from_id_salt(("btn", i))
+                .width(110.0)
+                .selected_text(match row.button.as_str() {
+                    "right" => "правая",
+                    "middle" => "средняя",
+                    _ => "левая",
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut row.button, "left".to_string(), "левая");
+                    ui.selectable_value(&mut row.button, "right".to_string(), "правая");
+                    ui.selectable_value(&mut row.button, "middle".to_string(), "средняя");
+                });
             ui.label("держать");
             range_edit(ui, &mut row.hold, " мс");
         }
@@ -436,10 +544,7 @@ fn pill(ui: &mut egui::Ui, on: bool, text: &str) -> egui::Response {
 
 fn big_button(text: &str, fill: Color32, dark_text: bool) -> egui::Button<'static> {
     let t = RichText::new(text.to_string()).strong().size(15.0);
-    egui::Button::new(if dark_text { t.color(Color32::BLACK) } else { t.color(Color32::WHITE) })
-        .fill(fill)
-        .corner_radius(22)
-        .min_size(egui::vec2(130.0, 40.0))
+    egui::Button::new(if dark_text { t.color(Color32::BLACK) } else { t.color(Color32::WHITE) }).fill(fill).corner_radius(22).min_size(egui::vec2(130.0, 40.0))
 }
 
 fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
@@ -453,6 +558,16 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll();
+        self.sync_hub();
+        self.persist_settings();
+        if self.minimize_once {
+            self.minimize_once = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+        if ctx.input(|i| i.viewport().close_requested()) && self.to_tray && self.tray.is_some() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            sys_win::hide_main_window();
+        }
         let start_vk = parse_key(&self.start_key).map(|k| k.vk).unwrap_or(0);
         let stop_vk = parse_key(&self.stop_key).map(|k| k.vk).unwrap_or(0);
         let mut watched: Vec<u16> = self.macro_keys.iter().map(|(vk, _)| *vk).collect();
@@ -461,20 +576,6 @@ impl eframe::App for App {
         if let Ok(mut keys) = self.hotkeys.keys.lock() {
             *keys = watched;
         }
-        let hits: Vec<u16> = self.hits.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default();
-        for vk in hits {
-            match &self.mode {
-                Mode::Run(s) => s.stop.trigger(),
-                Mode::Rec(s) => s.stop.trigger(),
-                Mode::Idle if vk == start_vk => self.start_current(),
-                Mode::Idle => {
-                    if let Some((_, name)) = self.macro_keys.iter().find(|(k, _)| *k == vk).cloned() {
-                        self.open(&name);
-                        self.start_current();
-                    }
-                }
-            }
-        }
         let taken = self.grabbed.lock().unwrap().take();
         if let Some(t) = taken {
             self.grabbing = false;
@@ -482,41 +583,53 @@ impl eframe::App for App {
             let msg = format!("Окно: «{}»", self.window);
             self.say(msg, false);
         }
-        let busy = !matches!(self.mode, Mode::Idle);
+        // Состояние запуска: идёт ли макрос, сколько осталось до старта, какой шаг сейчас.
+        let (running, countdown, steps_done, current_step, run_stop) = {
+            let hub = self.hub.lock().unwrap();
+            match &hub.run {
+                Some(r) => (
+                    true,
+                    r.countdown.load(Ordering::Relaxed),
+                    r.progress.steps.load(Ordering::Relaxed),
+                    r.progress.current.load(Ordering::Relaxed),
+                    Some(r.stop.clone()),
+                ),
+                None => (false, 0, 0, 0, None),
+            }
+        };
+        let busy = running || !matches!(self.mode, Mode::Idle);
+        let active_step = (running && countdown == 0 && self.tab == Tab::Macro).then_some(current_step);
         if busy {
             ctx.request_repaint_after(Duration::from_millis(100));
-            if let Mode::Run(s) = &self.mode {
-                let left = s.countdown.load(Ordering::Relaxed);
-                self.status = if left > 0 {
-                    format!("Старт через {left} с. Переключитесь в нужное окно.")
-                } else {
-                    format!("Работает, действий: {}", s.steps.load(Ordering::Relaxed))
-                };
-                self.error = false;
-            }
+        }
+        if running {
+            self.status = if countdown > 0 {
+                format!("Старт через {countdown} с. Переключитесь в нужное окно.")
+            } else {
+                format!("Работает, действий: {steps_done}")
+            };
+            self.error = false;
         }
 
         // Нижняя панель: кнопки управления и настройки запуска.
         egui::Panel::bottom("bar").frame(egui::Frame::new().fill(CARD).inner_margin(14.0)).show(ui, |ui| {
             ui.horizontal(|ui| {
-                match &self.mode {
-                    Mode::Idle => {
-                        if ui.add(big_button("Запустить", BLUE, false)).clicked() {
-                            self.start_current();
-                        }
-                        if ui.add(big_button("Записать", Color32::from_rgb(0x2c, 0x2c, 0x30), false)).clicked() {
-                            self.start_record();
+                if running {
+                    if ui.add(big_button("Остановить", ORANGE, true)).clicked() {
+                        if let Some(st) = &run_stop {
+                            st.trigger();
                         }
                     }
-                    Mode::Run(s) => {
-                        if ui.add(big_button("Остановить", ORANGE, true)).clicked() {
-                            s.stop.trigger();
-                        }
+                } else if let Mode::Rec(rs) = &self.mode {
+                    if ui.add(big_button("Закончить запись", ORANGE, true)).clicked() {
+                        rs.stop.trigger();
                     }
-                    Mode::Rec(s) => {
-                        if ui.add(big_button("Закончить запись", ORANGE, true)).clicked() {
-                            s.stop.trigger();
-                        }
+                } else {
+                    if ui.add(big_button("Запустить", BLUE, false)).clicked() {
+                        self.start_current();
+                    }
+                    if ui.add(big_button("Записать", Color32::from_rgb(0x2c, 0x2c, 0x30), false)).clicked() {
+                        self.start_record();
                     }
                 }
                 let color = if self.error { ORANGE } else { Color32::from_gray(180) };
@@ -525,7 +638,8 @@ impl eframe::App for App {
             ui.add_enabled_ui(!busy, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label("Отсчёт");
-                    ui.add(egui::DragValue::new(&mut self.delay).range(0..=60).suffix(" с"));
+                    ui.add(egui::DragValue::new(&mut self.delay).range(0..=86400).suffix(" с"))
+                        .on_hover_text("Можно поставить отложенный старт: 600 = через 10 минут");
                     ui.label("Стоп через");
                     ui.add(egui::DragValue::new(&mut self.minutes).range(0..=100000).suffix(" мин")).on_hover_text("0 = работать, пока не остановите");
                     ui.label("Старт");
@@ -534,7 +648,11 @@ impl eframe::App for App {
                     ui.add(egui::TextEdit::singleline(&mut self.stop_key).desired_width(40.0));
                     ui.label("Окно");
                     ui.add(egui::TextEdit::singleline(&mut self.window).hint_text("часть названия окна").desired_width(190.0));
-                    if ui.add_enabled(!self.grabbing, egui::Button::new("Взять окно")).on_hover_text("Через 3 секунды возьмёт название активного окна").clicked() {
+                    if ui
+                        .add_enabled(!self.grabbing, egui::Button::new("Взять окно"))
+                        .on_hover_text("Через 3 секунды возьмёт название активного окна")
+                        .clicked()
+                    {
                         self.grab_window(&ctx);
                     }
                 });
@@ -548,7 +666,8 @@ impl eframe::App for App {
             ui.horizontal(|ui| {
                 ui.label(RichText::new(format!("Версия {}", update::VERSION)).weak());
                 let checking = matches!(*self.upd.lock().unwrap(), Upd::Checking | Upd::Installing);
-                if ui.add_enabled(!checking, egui::Button::new("Проверить").corner_radius(12)).on_hover_text("Спросить GitHub, есть ли новая версия").clicked() {
+                if ui.add_enabled(!checking, egui::Button::new("Проверить").corner_radius(12)).on_hover_text("Спросить GitHub, есть ли новая версия").clicked()
+                {
                     self.check_update(&ctx);
                 }
             });
@@ -561,7 +680,54 @@ impl eframe::App for App {
             if let Some((t, bad)) = note {
                 ui.add(egui::Label::new(RichText::new(t).small().color(if bad { ORANGE } else { Color32::from_gray(120) })).wrap());
             }
-            ui.add_space(8.0);
+            ui.add_space(6.0);
+            egui::CollapsingHeader::new("Программа").show(ui, |ui| {
+                if ui.checkbox(&mut self.autostart, "Запускать с Windows").changed() {
+                    let exe = update::exe_path().unwrap_or_default();
+                    match sys_win::set_autostart(self.autostart, &exe) {
+                        Ok(()) => {}
+                        Err(e) => {
+                            self.autostart = !self.autostart;
+                            self.say(format!("Автозапуск: {e}"), true);
+                        }
+                    }
+                }
+                if ui
+                    .checkbox(&mut self.to_tray, "Прятать в трей при закрытии")
+                    .on_hover_text("Окно закрывается, а клавиши запуска продолжают работать. Выход: значок в трее, правая кнопка.")
+                    .changed()
+                {
+                    self.tray = if self.to_tray { tray::create(self.hub.clone()) } else { None };
+                    if self.to_tray && self.tray.is_none() {
+                        self.to_tray = false;
+                        self.say("Не удалось создать значок в трее.", true);
+                    }
+                }
+                if ui.button("Папка макросов").clicked() {
+                    let _ = std::fs::create_dir_all(&self.dir);
+                    let _ = std::process::Command::new("explorer").arg(&self.dir).spawn();
+                }
+                ui.add_space(4.0);
+                if self.elevated {
+                    ui.label(RichText::new("Права администратора: есть").small().color(Color32::from_gray(150)));
+                } else {
+                    ui.label(
+                        RichText::new("Без прав администратора окна игр, запущенных от администратора, не получат нажатия.")
+                            .small()
+                            .color(Color32::from_gray(150)),
+                    );
+                    if ui.button("Перезапустить от администратора").clicked() {
+                        if let Some(exe) = update::exe_path() {
+                            if sys_win::relaunch_as_admin(&exe) {
+                                std::process::exit(0);
+                            } else {
+                                self.say("Запрос прав отменён.", false);
+                            }
+                        }
+                    }
+                }
+            });
+            ui.add_space(6.0);
             ui.label(RichText::new("Сохранённые макросы").weak());
             let mut open: Option<String> = None;
             let mut del: Option<String> = None;
@@ -578,10 +744,19 @@ impl eframe::App for App {
                             None => n.clone(),
                         };
                         let fill = if on { BLUE } else { CARD };
-                        if ui.add(egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(fill).corner_radius(16).min_size(egui::vec2(ui.available_width() - 34.0, 30.0))).clicked() {
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new(label).color(Color32::WHITE))
+                                    .fill(fill)
+                                    .corner_radius(16)
+                                    .min_size(egui::vec2(ui.available_width() - 34.0, 30.0)),
+                            )
+                            .clicked()
+                        {
                             open = Some(n.clone());
                         }
-                        if ui.add(egui::Button::new("×").corner_radius(16).min_size(egui::vec2(26.0, 30.0))).on_hover_text("Удалить макрос").clicked() {
+                        if ui.add(egui::Button::new("×").corner_radius(16).min_size(egui::vec2(26.0, 30.0))).on_hover_text("Удалить макрос").clicked()
+                        {
                             del = Some(n.clone());
                         }
                     });
@@ -705,8 +880,9 @@ impl eframe::App for App {
                         });
                         ui.horizontal(|ui| {
                             ui.label("Клавиша запуска");
-                            ui.add(egui::TextEdit::singleline(&mut self.macro_hotkey).hint_text("например f10").desired_width(80.0))
-                                .on_hover_text("Запускает и останавливает этот макрос из любого окна, пока программа открыта. Не берите клавишу, которую макрос сам нажимает.");
+                            ui.add(egui::TextEdit::singleline(&mut self.macro_hotkey).hint_text("например f10").desired_width(80.0)).on_hover_text(
+                                "Запускает и останавливает этот макрос из любого окна, пока программа открыта. Не берите клавишу, которую макрос сам нажимает.",
+                            );
                             if !self.macro_hotkey.trim().is_empty() && parse_key(&self.macro_hotkey).is_err() {
                                 ui.colored_label(ORANGE, "нет такой клавиши");
                             }
@@ -720,28 +896,34 @@ impl eframe::App for App {
                     let n = self.rows.len();
                     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                         for (i, row) in self.rows.iter_mut().enumerate() {
-                            egui::Frame::new().fill(CARD).corner_radius(20).inner_margin(12.0).show(ui, |ui| {
-                                ui.set_width(ui.available_width());
-                                ui.horizontal(|ui| {
-                                    ui.label(RichText::new(format!("{}", i + 1)).strong().size(16.0).color(BLUE));
-                                    kind_combo(ui, i, row);
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if ui.add(egui::Button::new("Удалить").corner_radius(14)).clicked() {
-                                            remove = Some(i);
-                                        }
-                                        if ui.add(egui::Button::new("Копия").corner_radius(14)).on_hover_text("Дублировать шаг").clicked() {
-                                            dup = Some(i);
-                                        }
-                                        if ui.add_enabled(i + 1 < n, egui::Button::new("Ниже").corner_radius(14)).clicked() {
-                                            down = Some(i);
-                                        }
-                                        if ui.add_enabled(i > 0, egui::Button::new("Выше").corner_radius(14)).clicked() {
-                                            up = Some(i);
-                                        }
+                            egui::Frame::new()
+                                .fill(CARD)
+                                .corner_radius(20)
+                                .inner_margin(12.0)
+                                .stroke(if active_step == Some(i) { egui::Stroke::new(2.0, BLUE) } else { egui::Stroke::NONE })
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.horizontal(|ui| {
+                                        ui.label(RichText::new(format!("{}", i + 1)).strong().size(16.0).color(BLUE));
+                                        kind_combo(ui, i, row);
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            if ui.add(egui::Button::new("Удалить").corner_radius(14)).clicked() {
+                                                remove = Some(i);
+                                            }
+                                            if ui.add(egui::Button::new("Копия").corner_radius(14)).on_hover_text("Дублировать шаг").clicked()
+                                            {
+                                                dup = Some(i);
+                                            }
+                                            if ui.add_enabled(i + 1 < n, egui::Button::new("Ниже").corner_radius(14)).clicked() {
+                                                down = Some(i);
+                                            }
+                                            if ui.add_enabled(i > 0, egui::Button::new("Выше").corner_radius(14)).clicked() {
+                                                up = Some(i);
+                                            }
+                                        });
                                     });
+                                    ui.horizontal_wrapped(|ui| row_edit(ui, i, row));
                                 });
-                                ui.horizontal_wrapped(|ui| row_edit(ui, i, row));
-                            });
                         }
                         ui.add_space(4.0);
                         ui.horizontal_wrapped(|ui| {

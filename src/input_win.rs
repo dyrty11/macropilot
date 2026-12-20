@@ -40,12 +40,7 @@ fn send(inputs: &[INPUT]) {
 }
 
 fn mouse(flags: u32, dx: i32, dy: i32, data: i32) -> INPUT {
-    INPUT {
-        r#type: INPUT_MOUSE,
-        Anonymous: INPUT_0 {
-            mi: MOUSEINPUT { dx, dy, mouseData: data as _, dwFlags: flags, time: 0, dwExtraInfo: 0 },
-        },
-    }
+    INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi: MOUSEINPUT { dx, dy, mouseData: data as _, dwFlags: flags, time: 0, dwExtraInfo: 0 } } }
 }
 
 impl Input for WinInput {
@@ -65,10 +60,8 @@ impl Input for WinInput {
         if !down {
             flags |= KEYEVENTF_KEYUP;
         }
-        let input = INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: scan_flag, dwFlags: flags, time: 0, dwExtraInfo: 0 } },
-        };
+        let input =
+            INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: scan_flag, dwFlags: flags, time: 0, dwExtraInfo: 0 } } };
         send(&[input]);
     }
 
@@ -163,10 +156,8 @@ pub fn install_ctrl_c(stop: Stop) {
 /// Стоп-клавиша в запись не попадает.
 pub fn record(stop: &Stop, stop_vk: u16) -> Vec<Raw> {
     use std::time::{Duration, Instant};
-    let keys: Vec<(u16, String)> = (0x08u16..=0xFE)
-        .filter(|vk| !(0xA0..=0xA5).contains(vk) && *vk != stop_vk)
-        .filter_map(|vk| crate::keys::key_name(vk).map(|n| (vk, n)))
-        .collect();
+    let keys: Vec<(u16, String)> =
+        (0x08u16..=0xFE).filter(|vk| !(0xA0..=0xA5).contains(vk) && *vk != stop_vk).filter_map(|vk| crate::keys::key_name(vk).map(|n| (vk, n))).collect();
     let buttons = [(0x01u16, "left"), (0x02, "right"), (0x04, "middle")];
     let down = |vk: u16| unsafe { GetAsyncKeyState(vk as i32) } as u16 & 0x8000 != 0;
     let mut key_state = vec![false; keys.len()];

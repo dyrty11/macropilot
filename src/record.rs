@@ -130,7 +130,11 @@ mod tests {
     use super::*;
 
     fn k(t: u64, n: &str, down: bool) -> Raw {
-        if down { Raw::KeyDown(t, n.into()) } else { Raw::KeyUp(t, n.into()) }
+        if down {
+            Raw::KeyDown(t, n.into())
+        } else {
+            Raw::KeyUp(t, n.into())
+        }
     }
 
     #[test]

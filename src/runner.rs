@@ -3,7 +3,7 @@
 use crate::keys::{parse_button, parse_combo, Button, Key};
 use crate::model::{Action, Macro, Ms, Step};
 use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -100,22 +100,26 @@ pub struct Report {
 }
 
 pub fn run<I: Input>(m: &Macro, input: &mut I, stop: &Stop, rng: &mut fastrand::Rng) -> Result<Report, String> {
-    run_progress(m, input, stop, rng, &AtomicU64::new(0))
+    run_progress(m, input, stop, rng, &Progress::default())
 }
 
-/// То же, что `run`, но число выполненных действий видно снаружи (для окна).
-pub fn run_progress<I: Input>(
-    m: &Macro,
-    input: &mut I,
-    stop: &Stop,
-    rng: &mut fastrand::Rng,
-    progress: &AtomicU64,
-) -> Result<Report, String> {
+/// Ход выполнения, который виден снаружи (для окна).
+#[derive(Default)]
+pub struct Progress {
+    /// Сколько действий выполнено.
+    pub steps: AtomicU64,
+    /// Номер шага макроса, который идёт сейчас (с нуля).
+    pub current: AtomicUsize,
+}
+
+/// То же, что `run`, но ход выполнения виден снаружи.
+pub fn run_progress<I: Input>(m: &Macro, input: &mut I, stop: &Stop, rng: &mut fastrand::Rng, progress: &Progress) -> Result<Report, String> {
     m.validate()?;
     let mut guard = Guard { input, keys: HashSet::new(), buttons: HashSet::new() };
     let mut report = Report::default();
     loop {
-        for step in &m.steps {
+        for (idx, step) in m.steps.iter().enumerate() {
+            progress.current.store(idx, Ordering::Relaxed);
             if !do_step(step, &mut guard, stop, rng, &mut report, progress)? {
                 report.stopped = true;
                 return Ok(report);
@@ -132,14 +136,7 @@ pub fn run_progress<I: Input>(
     }
 }
 
-fn do_step<I: Input>(
-    step: &Step,
-    g: &mut Guard<I>,
-    stop: &Stop,
-    rng: &mut fastrand::Rng,
-    report: &mut Report,
-    progress: &AtomicU64,
-) -> Result<bool, String> {
+fn do_step<I: Input>(step: &Step, g: &mut Guard<I>, stop: &Stop, rng: &mut fastrand::Rng, report: &mut Report, progress: &Progress) -> Result<bool, String> {
     let action = step.action()?;
     let times = step.times.unwrap_or(1);
     let hold = step.hold.unwrap_or(Ms::Fixed(50));
@@ -201,7 +198,7 @@ fn do_step<I: Input>(
             }
         }
         report.steps += 1;
-        progress.store(report.steps, Ordering::Relaxed);
+        progress.steps.store(report.steps, Ordering::Relaxed);
         if i + 1 < times && !sleep_ms(every.pick(rng), stop) {
             return Ok(false);
         }
@@ -223,10 +220,7 @@ pub fn afk_macro(key: &str, every: Ms, hold: Ms, wiggle: bool) -> Macro {
 
 /// Автокликер: клик кнопкой, потом пауза.
 pub fn click_macro(button: &str, every: Ms, hold: Ms) -> Macro {
-    let steps = vec![
-        Step { click: Some(button.to_string()), hold: Some(hold), ..Step::default() },
-        Step { wait: Some(every), ..Step::default() },
-    ];
+    let steps = vec![Step { click: Some(button.to_string()), hold: Some(hold), ..Step::default() }, Step { wait: Some(every), ..Step::default() }];
     Macro { name: "autoclicker".into(), repeat: 0, steps, ..Macro::default() }
 }
 

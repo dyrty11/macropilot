@@ -117,9 +117,8 @@ impl Row {
             Kind::Scroll => s.scroll = Some(self.scroll),
             Kind::Wait => s.wait = Some(ms(self.wait)),
         }
-        if matches!(self.kind, Kind::Key | Kind::Click) && self.hold != (50, 50) {
-            s.hold = Some(ms(self.hold));
-        } else if self.kind == Kind::Text && self.hold != (30, 30) {
+        let default_hold = if self.kind == Kind::Text { (30, 30) } else { (50, 50) };
+        if matches!(self.kind, Kind::Key | Kind::Click | Kind::Text) && self.hold != default_hold {
             s.hold = Some(ms(self.hold));
         }
         if self.times > 1 && self.kind != Kind::Text {

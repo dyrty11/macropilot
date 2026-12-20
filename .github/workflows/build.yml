@@ -8,6 +8,10 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - name: clippy (подсказки, не блокирует)
+        run: cargo clippy --all-targets -- -D warnings
+        continue-on-error: true
       - run: cargo test --release
       - run: cargo build --release
       - uses: actions/upload-artifact@v4

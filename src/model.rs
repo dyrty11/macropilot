@@ -184,10 +184,7 @@ mod tests {
 
     #[test]
     fn parses_example() {
-        let m = Macro::from_json(
-            r#"{"name":"t","repeat":2,"steps":[{"key":"w","hold":[80,160]},{"wait":1000},{"click":"left"},{"move":[3,-4]}]}"#,
-        )
-        .unwrap();
+        let m = Macro::from_json(r#"{"name":"t","repeat":2,"steps":[{"key":"w","hold":[80,160]},{"wait":1000},{"click":"left"},{"move":[3,-4]}]}"#).unwrap();
         assert_eq!(m.repeat, 2);
         assert_eq!(m.steps.len(), 4);
     }

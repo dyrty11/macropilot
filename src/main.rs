@@ -96,12 +96,7 @@ fn execute(m: &Macro, delay: u64, stop_key: &str, window: Option<String>, minute
     macropilot::runner::spawn_limit(&stop, minutes * 60);
     let mut rng = fastrand::Rng::new();
     let report = run(m, &mut WinInput { window }, &stop, &mut rng)?;
-    println!(
-        "{}: кругов {}, действий {}.",
-        if report.stopped { "Остановлено" } else { "Готово" },
-        report.rounds,
-        report.steps
-    );
+    println!("{}: кругов {}, действий {}.", if report.stopped { "Остановлено" } else { "Готово" }, report.rounds, report.steps);
     Ok(())
 }
 
