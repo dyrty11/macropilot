@@ -33,6 +33,34 @@ pub fn active_window_title() -> String {
     foreground_title()
 }
 
+/// Цвет пикселя на экране (R, G, B). Координаты физические, как у `move_to`.
+pub fn pixel_at(x: i32, y: i32) -> Option<(u8, u8, u8)> {
+    use windows_sys::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
+    unsafe {
+        let dc = GetDC(std::ptr::null_mut());
+        if dc.is_null() {
+            return None;
+        }
+        let c = GetPixel(dc, x, y);
+        ReleaseDC(std::ptr::null_mut(), dc);
+        // CLR_INVALID: точка вне экрана.
+        if c == 0xFFFF_FFFF {
+            return None;
+        }
+        Some((c as u8, (c >> 8) as u8, (c >> 16) as u8))
+    }
+}
+
+/// Позиция курсора и цвет под ним (`RRGGBB`): для кнопки «Взять точку» в шаге «Ждать цвет».
+pub fn cursor_pixel() -> Option<(i32, i32, String)> {
+    let mut p = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+    if unsafe { GetCursorPos(&mut p) } == 0 {
+        return None;
+    }
+    let (r, g, b) = pixel_at(p.x, p.y)?;
+    Some((p.x, p.y, format!("{r:02x}{g:02x}{b:02x}")))
+}
+
 fn send(inputs: &[INPUT]) {
     unsafe {
         SendInput(inputs.len() as u32, inputs.as_ptr(), size_of::<INPUT>() as i32);
@@ -110,11 +138,85 @@ impl Input for WinInput {
         }
     }
 
+    fn pixel(&mut self, x: i32, y: i32) -> Option<(u8, u8, u8)> {
+        pixel_at(x, y)
+    }
+
     fn active(&mut self) -> bool {
         match &self.window {
             None => true,
             Some(w) if w.trim().is_empty() => true,
             Some(w) => foreground_title().to_lowercase().contains(&w.trim().to_lowercase()),
+        }
+    }
+}
+
+/// Движение мыши записываем не чаще раза в 50 мс и не меньше чем на 8 пикселей, но не больше 4000 точек.
+const MOVE_MIN_MS: u64 = 50;
+const MOVE_MIN_PX: i32 = 8;
+const MOVE_MAX: usize = 4000;
+
+/// Хук колеса мыши (WH_MOUSE_LL) в отдельном потоке: только читает прокрутку, ничего не меняет и не блокирует.
+mod wheel {
+    use std::sync::Mutex;
+    use std::thread::JoinHandle;
+    use windows_sys::Win32::Foundation::{LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CallNextHookEx, DispatchMessageW, GetMessageW, PostThreadMessageW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, MSG, MSLLHOOKSTRUCT,
+        WH_MOUSE_LL, WM_MOUSEWHEEL, WM_QUIT,
+    };
+
+    static DELTAS: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+
+    pub struct Hook {
+        thread_id: u32,
+        handle: JoinHandle<()>,
+    }
+
+    impl Hook {
+        pub fn stop(self) {
+            unsafe { PostThreadMessageW(self.thread_id, WM_QUIT, 0, 0) };
+            let _ = self.handle.join();
+        }
+    }
+
+    /// Накопленные повороты колеса (в единицах Windows, щелчок равен 120).
+    pub fn take() -> Vec<i32> {
+        DELTAS.lock().map(|mut v| std::mem::take(&mut *v)).unwrap_or_default()
+    }
+
+    unsafe extern "system" fn proc(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if code == 0 && w as u32 == WM_MOUSEWHEEL {
+            let info = unsafe { &*(l as *const MSLLHOOKSTRUCT) };
+            let delta = (info.mouseData >> 16) as i16 as i32;
+            if let Ok(mut v) = DELTAS.lock() {
+                v.push(delta);
+            }
+        }
+        unsafe { CallNextHookEx(std::ptr::null_mut(), code, w, l) }
+    }
+
+    pub fn spawn() -> Option<Hook> {
+        take();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let handle = std::thread::spawn(move || unsafe {
+            let hook = SetWindowsHookExW(WH_MOUSE_LL, Some(proc), GetModuleHandleW(std::ptr::null()), 0);
+            let _ = tx.send((GetCurrentThreadId(), !hook.is_null()));
+            if hook.is_null() {
+                return;
+            }
+            let mut msg: MSG = std::mem::zeroed();
+            while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            UnhookWindowsHookEx(hook);
+        });
+        match rx.recv() {
+            Ok((thread_id, true)) => Some(Hook { thread_id, handle }),
+            _ => None,
         }
     }
 }
@@ -154,7 +256,7 @@ pub fn install_ctrl_c(stop: Stop) {
 
 /// Запись нажатий: опрашивает клавиши и кнопки мыши каждые 5 мс, пока не сработает стоп.
 /// Стоп-клавиша в запись не попадает.
-pub fn record(stop: &Stop, stop_vk: u16) -> Vec<Raw> {
+pub fn record(stop: &Stop, stop_vk: u16, mouse_path: bool) -> Vec<Raw> {
     use std::time::{Duration, Instant};
     let keys: Vec<(u16, String)> =
         (0x08u16..=0xFE).filter(|vk| !(0xA0..=0xA5).contains(vk) && *vk != stop_vk).filter_map(|vk| crate::keys::key_name(vk).map(|n| (vk, n))).collect();
@@ -164,8 +266,37 @@ pub fn record(stop: &Stop, stop_vk: u16) -> Vec<Raw> {
     let mut btn_state = [false; 3];
     let mut events = Vec::new();
     let start = Instant::now();
+    // Движение мыши берём опросом, колесо через хук (опросом его не увидеть).
+    let hook = if mouse_path { wheel::spawn() } else { None };
+    let mut wheel_acc = 0i32;
+    let mut last_pos = {
+        let mut p = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+        unsafe { GetCursorPos(&mut p) };
+        (p.x, p.y)
+    };
+    let mut last_move_t = 0u64;
+    let mut moves = 0usize;
     while !stop.is_set() {
         let t = start.elapsed().as_millis() as u64;
+        if mouse_path {
+            let mut p = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+            unsafe { GetCursorPos(&mut p) };
+            let dist = (p.x - last_pos.0).abs() + (p.y - last_pos.1).abs();
+            if dist >= MOVE_MIN_PX && t.saturating_sub(last_move_t) >= MOVE_MIN_MS && moves < MOVE_MAX {
+                last_pos = (p.x, p.y);
+                last_move_t = t;
+                moves += 1;
+                events.push(Raw::Move(t, p.x, p.y));
+            }
+            for d in wheel::take() {
+                wheel_acc += d;
+                while wheel_acc.abs() >= 120 {
+                    let sign = wheel_acc.signum();
+                    events.push(Raw::Wheel(t, sign));
+                    wheel_acc -= 120 * sign;
+                }
+            }
+        }
         for (i, (vk, name)) in keys.iter().enumerate() {
             let d = down(*vk);
             if d != key_state[i] {
@@ -187,6 +318,9 @@ pub fn record(stop: &Stop, stop_vk: u16) -> Vec<Raw> {
             }
         }
         std::thread::sleep(Duration::from_millis(5));
+    }
+    if let Some(h) = hook {
+        h.stop();
     }
     let t = start.elapsed().as_millis() as u64;
     // Что было зажато в момент остановки, считаем отпущенным.

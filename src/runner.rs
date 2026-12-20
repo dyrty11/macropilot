@@ -1,7 +1,7 @@
 //! Выполнение макроса. Само нажатие делает `Input`, поэтому логику можно проверять без Windows.
 
 use crate::keys::{parse_button, parse_combo, Button, Key};
-use crate::model::{Action, Macro, Ms, Step};
+use crate::model::{color_close, parse_rgb, Action, Macro, Ms, Step};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -15,6 +15,10 @@ pub trait Input {
     fn scroll(&mut self, clicks: i32);
     /// Напечатать один символ (любой, независимо от раскладки).
     fn text_char(&mut self, _c: char) {}
+    /// Цвет пикселя экрана (R, G, B). `None`, если прочитать нельзя.
+    fn pixel(&mut self, _x: i32, _y: i32) -> Option<(u8, u8, u8)> {
+        None
+    }
     /// Можно ли сейчас нажимать. Если макрос привязан к окну игры, а активно другое окно, возвращает false.
     fn active(&mut self) -> bool {
         true
@@ -194,6 +198,29 @@ fn do_step<I: Input>(step: &Step, g: &mut Guard<I>, stop: &Stop, rng: &mut fastr
             Action::Wait(ms) => {
                 if !sleep_ms(ms.pick(rng), stop) {
                     return Ok(false);
+                }
+            }
+            Action::WaitColor(w) => {
+                let want = parse_rgb(&w.color)?;
+                let tol = w.tol.unwrap_or(10);
+                let end = w.timeout.filter(|t| *t > 0).map(|t| Instant::now() + Duration::from_secs(t));
+                loop {
+                    if g.input.active() {
+                        if let Some(p) = g.input.pixel(w.x, w.y) {
+                            if color_close(p, want, tol) != w.gone {
+                                break;
+                            }
+                        }
+                    }
+                    if end.is_some_and(|e| Instant::now() >= e) {
+                        if w.stop {
+                            return Ok(false);
+                        }
+                        break;
+                    }
+                    if !sleep_ms(100, stop) {
+                        return Ok(false);
+                    }
                 }
             }
         }
@@ -408,5 +435,51 @@ mod tests {
         let m = afk_macro("space", Ms::Range([30000, 60000]), Ms::Range([50, 120]), true);
         m.validate().unwrap();
         assert_eq!(m.steps.len(), 5);
+    }
+
+    struct Screen {
+        left: u32,
+        color: (u8, u8, u8),
+        log: Vec<String>,
+    }
+    impl Input for Screen {
+        fn key(&mut self, k: Key, down: bool) {
+            self.log.push(format!("key {:x} {}", k.vk, down));
+        }
+        fn button(&mut self, _: Button, _: bool) {}
+        fn move_by(&mut self, _: i32, _: i32) {}
+        fn move_to(&mut self, _: i32, _: i32) {}
+        fn scroll(&mut self, _: i32) {}
+        fn pixel(&mut self, _: i32, _: i32) -> Option<(u8, u8, u8)> {
+            if self.left > 0 {
+                self.left -= 1;
+                Some((0, 0, 0))
+            } else {
+                Some(self.color)
+            }
+        }
+    }
+
+    #[test]
+    fn waits_for_color_then_presses() {
+        let m = Macro::from_json(r#"{"repeat":1,"steps":[{"wait_color":{"x":1,"y":1,"color":"ff0000","timeout":5}},{"key":"a"}]}"#).unwrap();
+        let mut sc = Screen { left: 2, color: (250, 3, 0), log: vec![] };
+        let r = run(&m, &mut sc, &Stop::new(), &mut fastrand::Rng::with_seed(1)).unwrap();
+        assert!(!r.stopped);
+        assert_eq!(sc.log.len(), 2);
+    }
+
+    #[test]
+    fn color_timeout_continues_or_stops() {
+        let go = Macro::from_json(r#"{"repeat":1,"steps":[{"wait_color":{"x":1,"y":1,"color":"00ff00","timeout":1}},{"key":"a"}]}"#).unwrap();
+        let mut sc = Screen { left: 0, color: (0, 0, 0), log: vec![] };
+        let r = run(&go, &mut sc, &Stop::new(), &mut fastrand::Rng::with_seed(1)).unwrap();
+        assert!(!r.stopped);
+        assert_eq!(sc.log.len(), 2);
+        let halt = Macro::from_json(r#"{"repeat":1,"steps":[{"wait_color":{"x":1,"y":1,"color":"00ff00","timeout":1,"stop":true}},{"key":"a"}]}"#).unwrap();
+        let mut sc = Screen { left: 0, color: (0, 0, 0), log: vec![] };
+        let r = run(&halt, &mut sc, &Stop::new(), &mut fastrand::Rng::with_seed(1)).unwrap();
+        assert!(r.stopped);
+        assert!(sc.log.is_empty());
     }
 }

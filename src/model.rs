@@ -44,6 +44,48 @@ impl Ms {
     }
 }
 
+/// Ждать, пока цвет пикселя на экране станет заданным (или перестанет им быть).
+/// Так макрос реагирует на экран: полоска здоровья, кнопка «Играть», конец загрузки.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ColorWait {
+    pub x: i32,
+    pub y: i32,
+    /// Цвет `RRGGBB`, можно с `#`.
+    pub color: String,
+    /// Допуск на каждый канал, по умолчанию 10.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tol: Option<u8>,
+    /// Сколько секунд ждать, без значения ждёт, пока не остановят.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<u64>,
+    /// Ждать, пока цвет исчезнет, а не появится.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub gone: bool,
+    /// Если время вышло, остановить макрос (иначе идти дальше).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub stop: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+/// `RRGGBB` или `#RRGGBB` в три канала.
+pub fn parse_rgb(text: &str) -> Result<(u8, u8, u8), String> {
+    let t = text.trim().trim_start_matches('#');
+    if t.len() != 6 || !t.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err(format!("цвет «{text}» должен быть вида RRGGBB, например ff8800"));
+    }
+    let v = u32::from_str_radix(t, 16).map_err(|e| e.to_string())?;
+    Ok(((v >> 16) as u8, (v >> 8) as u8, v as u8))
+}
+
+/// Совпадает ли цвет с нужным с допуском на канал.
+pub fn color_close(a: (u8, u8, u8), b: (u8, u8, u8), tol: u8) -> bool {
+    a.0.abs_diff(b.0) <= tol && a.1.abs_diff(b.1) <= tol && a.2.abs_diff(b.2) <= tol
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Step {
@@ -68,6 +110,9 @@ pub struct Step {
     /// Пауза.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait: Option<Ms>,
+    /// Ждать цвет пикселя на экране.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wait_color: Option<ColorWait>,
     /// Сколько держать клавишу или кнопку, по умолчанию 50 мс.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hold: Option<Ms>,
@@ -88,6 +133,7 @@ pub enum Action {
     MoveTo(i32, i32),
     Scroll(i32),
     Wait(Ms),
+    WaitColor(ColorWait),
 }
 
 impl Step {
@@ -114,9 +160,12 @@ impl Step {
         if let Some(w) = self.wait {
             found.push(Action::Wait(w));
         }
+        if let Some(c) = &self.wait_color {
+            found.push(Action::WaitColor(c.clone()));
+        }
         match found.len() {
             1 => Ok(found.remove(0)),
-            0 => Err("в шаге нет действия (key, click, move, move_to, scroll или wait)".into()),
+            0 => Err("в шаге нет действия (key, type, click, move, move_to, scroll, wait или wait_color)".into()),
             _ => Err("в шаге больше одного действия, разделите на два шага".into()),
         }
     }
@@ -168,6 +217,9 @@ impl Macro {
                 Action::Click(b) => {
                     crate::keys::parse_button(&b).map_err(|e| format!("шаг {n}: {e}"))?;
                 }
+                Action::WaitColor(w) => {
+                    parse_rgb(&w.color).map_err(|e| format!("шаг {n}: {e}"))?;
+                }
                 _ => {}
             }
             if s.times == Some(0) {
@@ -215,6 +267,17 @@ mod tests {
         assert!(Macro::from_json(r#"{"hotkey":"нет","steps":[{"key":"a"}]}"#).is_err());
         assert!(Macro::from_json(r#"{"hotkey":"A","steps":[{"key":"a"}]}"#).is_err());
         assert!(Macro::from_json(r#"{"hotkey":"","steps":[{"key":"a"}]}"#).is_ok());
+    }
+
+    #[test]
+    fn color_step() {
+        let m = Macro::from_json(r##"{"steps":[{"wait_color":{"x":10,"y":20,"color":"#ff8800","timeout":30,"gone":true}}]}"##).unwrap();
+        let Action::WaitColor(w) = m.steps[0].action().unwrap() else { panic!() };
+        assert_eq!((w.x, w.y, w.gone, w.stop), (10, 20, true, false));
+        assert!(Macro::from_json(r#"{"steps":[{"wait_color":{"x":1,"y":1,"color":"красный"}}]}"#).is_err());
+        assert_eq!(parse_rgb("#0a0B0c"), Ok((10, 11, 12)));
+        assert!(color_close((100, 100, 100), (108, 95, 100), 10));
+        assert!(!color_close((100, 100, 100), (120, 100, 100), 10));
     }
 
     #[test]

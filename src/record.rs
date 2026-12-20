@@ -10,17 +10,23 @@ pub enum Raw {
     /// Нажатие кнопки мыши в точке экрана.
     BtnDown(u64, String, i32, i32),
     BtnUp(u64, String),
+    /// Мышь переехала в точку экрана.
+    Move(u64, i32, i32),
+    /// Колесо: положительное вверх, отрицательное вниз, в «щелчках».
+    Wheel(u64, i32),
 }
 
 impl Raw {
     fn time(&self) -> u64 {
         match self {
-            Raw::KeyDown(t, _) | Raw::KeyUp(t, _) | Raw::BtnDown(t, ..) | Raw::BtnUp(t, _) => *t,
+            Raw::KeyDown(t, _) | Raw::KeyUp(t, _) | Raw::BtnDown(t, ..) | Raw::BtnUp(t, _) | Raw::Move(t, ..) | Raw::Wheel(t, _) => *t,
         }
     }
 }
 
 const MIN_WAIT_MS: u64 = 10;
+/// Прокрутки колеса ближе друг к другу, чем это, и в одну сторону, складываются в один шаг.
+const WHEEL_MERGE_MS: u64 = 150;
 
 /// Собирает шаги из событий (время в мс от начала записи). Нажатая и отпущенная клавиша
 /// становится одним шагом с длительностью удержания; промежутки становятся паузами.
@@ -71,11 +77,40 @@ pub fn to_steps(events: &[Raw]) -> Vec<Step> {
         }
     }
 
-    let mut steps = Vec::new();
+    let mut steps: Vec<Step> = Vec::new();
     let mut cursor = 0u64;
+    let mut last_wheel: Option<u64> = None;
     for i in 0..n {
         if absorbed[i] {
             continue;
+        }
+        match sorted[i] {
+            Raw::Move(t, x, y) => {
+                if *t > cursor && *t - cursor >= MIN_WAIT_MS {
+                    steps.push(Step { wait: Some(Ms::Fixed(*t - cursor)), ..Step::default() });
+                }
+                steps.push(Step { move_to: Some([*x, *y]), ..Step::default() });
+                cursor = cursor.max(*t);
+                continue;
+            }
+            Raw::Wheel(t, d) => {
+                let merge = last_wheel.is_some_and(|lw| *t - lw.min(*t) < WHEEL_MERGE_MS)
+                    && steps.last().and_then(|s| s.scroll).is_some_and(|prev| (prev > 0) == (*d > 0));
+                if merge {
+                    if let Some(sc) = steps.last_mut().and_then(|s| s.scroll.as_mut()) {
+                        *sc += *d;
+                    }
+                } else {
+                    if *t > cursor && *t - cursor >= MIN_WAIT_MS {
+                        steps.push(Step { wait: Some(Ms::Fixed(*t - cursor)), ..Step::default() });
+                    }
+                    steps.push(Step { scroll: Some(*d), ..Step::default() });
+                }
+                last_wheel = Some(*t);
+                cursor = cursor.max(*t);
+                continue;
+            }
+            _ => {}
         }
         let (t, name, is_key, pos) = match sorted[i] {
             Raw::KeyDown(t, nm) => (*t, nm, true, None),
@@ -188,6 +223,18 @@ mod tests {
         let steps = to_steps(&[k(0, "ctrl", true), k(10, "shift", true), k(40, "x", true), k(90, "x", false), k(120, "shift", false), k(130, "ctrl", false)]);
         assert_eq!(steps.len(), 1);
         assert_eq!(steps[0].key.as_deref(), Some("ctrl+shift+x"));
+    }
+
+    #[test]
+    fn mouse_moves_and_wheel() {
+        let steps = to_steps(&[Raw::Move(100, 10, 20), Raw::Move(160, 30, 40), Raw::Wheel(500, -1), Raw::Wheel(560, -1), Raw::Wheel(2000, 1)]);
+        let m = Macro { name: String::new(), repeat: 1, steps: steps.clone(), ..Macro::default() };
+        m.validate().unwrap();
+        assert_eq!(steps[1].move_to, Some([10, 20]));
+        assert_eq!(steps[2].wait, Some(Ms::Fixed(60)));
+        assert_eq!(steps[3].move_to, Some([30, 40]));
+        let scrolls: Vec<i32> = steps.iter().filter_map(|s| s.scroll).collect();
+        assert_eq!(scrolls, vec![-2, 1]);
     }
 
     #[test]

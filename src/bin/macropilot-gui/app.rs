@@ -15,6 +15,9 @@ use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+/// Точка, взятая под курсором: (номер шага, x, y, цвет `RRGGBB`).
+static PICKED: Mutex<Option<(usize, i32, i32, String)>> = Mutex::new(None);
+
 const BLUE: Color32 = Color32::from_rgb(0x2d, 0x6e, 0xe6);
 const ORANGE: Color32 = Color32::from_rgb(0xff, 0xa6, 0x4b);
 const CARD: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1e);
@@ -92,6 +95,7 @@ struct App {
     minimize_once: bool,
     saved_settings: Settings,
     to_tray: bool,
+    record_mouse: bool,
     tray: Option<Tray>,
     autostart: bool,
     elevated: bool,
@@ -169,6 +173,7 @@ impl App {
             minimize_once: false,
             saved_settings: Settings::default(),
             to_tray: false,
+            record_mouse: false,
             tray: None,
             autostart: sys_win::autostart_enabled(),
             elevated: sys_win::is_elevated(),
@@ -253,6 +258,7 @@ impl App {
         self.afk = Afk { key: s.afk_key.clone(), every: s.afk_every, hold: s.afk_hold, wiggle: s.afk_wiggle };
         self.clicker = Clicker { button: s.click_button.clone(), every: s.click_every, hold: s.click_hold };
         self.to_tray = s.to_tray;
+        self.record_mouse = s.record_mouse;
     }
 
     fn to_settings(&self) -> Settings {
@@ -276,6 +282,7 @@ impl App {
             click_every: self.clicker.every,
             click_hold: self.clicker.hold,
             to_tray: self.to_tray,
+            record_mouse: self.record_mouse,
         }
     }
 
@@ -389,10 +396,22 @@ impl App {
         });
     }
 
+    /// Подставляет в шаг «Ждать цвет» точку, взятую кнопкой «Взять точку».
+    fn apply_picked(&mut self) {
+        let Some((i, x, y, color)) = PICKED.lock().unwrap().take() else { return };
+        if let Some(r) = self.rows.get_mut(i).filter(|r| r.kind == Kind::WaitColor) {
+            r.x = x;
+            r.y = y;
+            r.color = color;
+            self.say(format!("Взята точка {x}, {y}."), false);
+        }
+    }
+
     fn start_record(&mut self) {
         let Some(vk) = self.stop_vk() else { return };
-        self.mode = Mode::Rec(RecordSession::start(vk));
-        self.say(format!("Идёт запись. Нажимайте нужные клавиши. {} останавливает запись.", self.stop_key.to_uppercase()), false);
+        self.mode = Mode::Rec(RecordSession::start(vk, self.record_mouse));
+        let what = if self.record_mouse { "клавиши и мышь" } else { "нужные клавиши" };
+        self.say(format!("Идёт запись, делайте: {what}. {} останавливает запись.", self.stop_key.to_uppercase()), false);
     }
 
     fn poll(&mut self) {
@@ -526,6 +545,7 @@ fn row_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
             ui.label("от и до");
             range_edit(ui, &mut row.wait, " мс");
         }
+        Kind::WaitColor => color_edit(ui, i, row),
     }
     if matches!(row.kind, Kind::Key | Kind::Click) {
         ui.label("раз");
@@ -534,6 +554,43 @@ fn row_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
             ui.label("через");
             ui.add(egui::DragValue::new(&mut row.every).suffix(" мс").speed(10.0));
         }
+    }
+}
+
+fn color_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
+    ui.label("x");
+    ui.add(egui::DragValue::new(&mut row.x));
+    ui.label("y");
+    ui.add(egui::DragValue::new(&mut row.y));
+    ui.label("цвет");
+    ui.add(egui::TextEdit::singleline(&mut row.color).desired_width(70.0).hint_text("ff8800"));
+    match macropilot::model::parse_rgb(&row.color) {
+        Ok((r, g, b)) => {
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
+            ui.painter().rect_filled(rect, 6, Color32::from_rgb(r, g, b));
+        }
+        Err(_) => {
+            ui.colored_label(ORANGE, "нужно RRGGBB");
+        }
+    }
+    if ui.button("Взять точку").on_hover_text("Через 3 секунды возьмёт координаты и цвет под курсором. Наведите мышь на нужное место.").clicked()
+    {
+        let ctx = ui.ctx().clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(3));
+            if let Some((x, y, c)) = macropilot::input_win::cursor_pixel() {
+                *PICKED.lock().unwrap() = Some((i, x, y, c));
+            }
+            ctx.request_repaint();
+        });
+    }
+    ui.label("допуск");
+    ui.add(egui::DragValue::new(&mut row.tol).range(0..=100));
+    ui.label("ждать, с");
+    ui.add(egui::DragValue::new(&mut row.timeout).range(0..=86400)).on_hover_text("0: ждать без конца, пока не остановят");
+    ui.checkbox(&mut row.gone, "пока исчезнет");
+    if row.timeout > 0 {
+        ui.checkbox(&mut row.stop_on_timeout, "по времени стоп");
     }
 }
 
@@ -557,6 +614,7 @@ fn card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.apply_picked();
         self.poll();
         self.sync_hub();
         self.persist_settings();
@@ -631,6 +689,7 @@ impl eframe::App for App {
                     if ui.add(big_button("Записать", Color32::from_rgb(0x2c, 0x2c, 0x30), false)).clicked() {
                         self.start_record();
                     }
+                    ui.checkbox(&mut self.record_mouse, "с мышью").on_hover_text("Запись добавит движение мыши и колесо (много шагов, лишнее можно удалить)");
                 }
                 let color = if self.error { ORANGE } else { Color32::from_gray(180) };
                 ui.add(egui::Label::new(RichText::new(&self.status).color(color)).wrap());

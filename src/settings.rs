@@ -21,6 +21,8 @@ pub struct Settings {
     pub click_hold: (u64, u64),
     /// Закрытие окна прячет программу в трей, клавиши запуска продолжают работать.
     pub to_tray: bool,
+    /// Запись добавляет движение мыши и колесо.
+    pub record_mouse: bool,
 }
 
 impl Default for Settings {
@@ -40,6 +42,7 @@ impl Default for Settings {
             click_every: (80, 120),
             click_hold: (20, 40),
             to_tray: false,
+            record_mouse: false,
         }
     }
 }

@@ -1,6 +1,6 @@
 //! Строка редактора: удобное для окна представление шага макроса.
 
-use crate::model::{Macro, Ms, Step};
+use crate::model::{ColorWait, Macro, Ms, Step};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -11,10 +11,11 @@ pub enum Kind {
     MoveTo,
     Scroll,
     Wait,
+    WaitColor,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 7] = [Kind::Key, Kind::Text, Kind::Click, Kind::Move, Kind::MoveTo, Kind::Scroll, Kind::Wait];
+    pub const ALL: [Kind; 8] = [Kind::Key, Kind::Text, Kind::Click, Kind::Move, Kind::MoveTo, Kind::Scroll, Kind::Wait, Kind::WaitColor];
     pub fn label(self) -> &'static str {
         match self {
             Kind::Key => "Клавиша",
@@ -24,6 +25,7 @@ impl Kind {
             Kind::MoveTo => "Мышь в точку",
             Kind::Scroll => "Колесо",
             Kind::Wait => "Пауза",
+            Kind::WaitColor => "Ждать цвет",
         }
     }
 }
@@ -43,6 +45,16 @@ pub struct Row {
     pub hold: (u64, u64),
     pub times: u32,
     pub every: u64,
+    /// Цвет для шага «Ждать цвет», `RRGGBB`.
+    pub color: String,
+    /// Допуск на канал.
+    pub tol: u8,
+    /// Сколько секунд ждать цвет (0 значит без конца).
+    pub timeout: u64,
+    /// Ждать, пока цвет исчезнет.
+    pub gone: bool,
+    /// Остановить макрос, если время вышло.
+    pub stop_on_timeout: bool,
 }
 
 impl Row {
@@ -59,6 +71,11 @@ impl Row {
             hold: if kind == Kind::Text { (30, 30) } else { (50, 50) },
             times: 1,
             every: 50,
+            color: "ffffff".into(),
+            tol: 10,
+            timeout: 0,
+            gone: false,
+            stop_on_timeout: false,
         }
     }
 
@@ -92,6 +109,16 @@ impl Row {
                 r.scroll = n;
             }
             crate::model::Action::Wait(ms) => r.wait = pair(ms),
+            crate::model::Action::WaitColor(w) => {
+                r.kind = Kind::WaitColor;
+                r.x = w.x;
+                r.y = w.y;
+                r.color = w.color.trim().trim_start_matches('#').to_lowercase();
+                r.tol = w.tol.unwrap_or(10);
+                r.timeout = w.timeout.unwrap_or(0);
+                r.gone = w.gone;
+                r.stop_on_timeout = w.stop;
+            }
         }
         if let Some(h) = s.hold {
             r.hold = pair(h);
@@ -116,6 +143,17 @@ impl Row {
             Kind::MoveTo => s.move_to = Some([self.x, self.y]),
             Kind::Scroll => s.scroll = Some(self.scroll),
             Kind::Wait => s.wait = Some(ms(self.wait)),
+            Kind::WaitColor => {
+                s.wait_color = Some(ColorWait {
+                    x: self.x,
+                    y: self.y,
+                    color: self.color.trim().trim_start_matches('#').to_lowercase(),
+                    tol: (self.tol != 10).then_some(self.tol),
+                    timeout: (self.timeout > 0).then_some(self.timeout),
+                    gone: self.gone,
+                    stop: self.stop_on_timeout,
+                })
+            }
         }
         let default_hold = if self.kind == Kind::Text { (30, 30) } else { (50, 50) };
         if matches!(self.kind, Kind::Key | Kind::Click | Kind::Text) && self.hold != default_hold {
@@ -181,5 +219,19 @@ mod tests {
         let s = Row::new(Kind::Key).to_step();
         let t = serde_json::to_string(&s).unwrap();
         assert_eq!(t, r#"{"key":"space"}"#);
+    }
+
+    #[test]
+    fn color_row_roundtrip() {
+        let mut r = Row::new(Kind::WaitColor);
+        r.x = 5;
+        r.y = 6;
+        r.color = "#FF8800".into();
+        r.timeout = 20;
+        r.gone = true;
+        let back = Row::from_step(&r.to_step()).unwrap();
+        assert_eq!((back.kind, back.x, back.y, back.timeout, back.gone), (Kind::WaitColor, 5, 6, 20, true));
+        assert_eq!(back.color, "ff8800");
+        assert_eq!(back.tol, 10);
     }
 }

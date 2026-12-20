@@ -108,12 +108,12 @@ pub struct RecordSession {
 }
 
 impl RecordSession {
-    pub fn start(stop_vk: u16) -> RecordSession {
+    pub fn start(stop_vk: u16, mouse_path: bool) -> RecordSession {
         let stop = Stop::new();
         spawn_stop_watcher(stop_vk, stop.clone());
         let s = stop.clone();
         let handle = std::thread::spawn(move || {
-            let ev = record(&s, stop_vk);
+            let ev = record(&s, stop_vk, mouse_path);
             s.trigger();
             ev
         });
