@@ -65,6 +65,7 @@ struct Ui {
     remove_data: bool,
     removed: Shared<Option<Result<Removed, String>>>,
     remove_log: Shared<Vec<String>>,
+    frames: u32,
 }
 
 pub fn main() -> eframe::Result {
@@ -89,7 +90,6 @@ pub fn main() -> eframe::Result {
         .with_inner_size([560.0, 700.0])
         .with_resizable(false)
         .with_decorations(false)
-        .with_transparent(true)
         .with_title(format!("{} Setup", app.name));
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/app.png")) {
         viewport = viewport.with_icon(icon);
@@ -242,6 +242,7 @@ impl Ui {
             remove_data: false,
             removed: Arc::new(Mutex::new(None)),
             remove_log: Arc::new(Mutex::new(Vec::new())),
+            frames: 0,
             demo,
             cli,
         };
@@ -404,10 +405,18 @@ impl Ui {
 
     fn hero(&self, ui: &mut egui::Ui, title: &str, sub: &str) {
         ui.add_space(6.0);
-        ui.label(RichText::new(title).size(26.0).strong());
-        if !sub.is_empty() {
-            ui.label(small(sub));
-        }
+        ui.horizontal(|ui| {
+            if let Some(logo) = &self.logo {
+                ui.add(egui::Image::new(logo).fit_to_exact_size(egui::vec2(60.0, 60.0)).corner_radius(14));
+            }
+            ui.vertical(|ui| {
+                ui.add_space(4.0);
+                ui.label(RichText::new(title).size(26.0).strong());
+                if !sub.is_empty() {
+                    ui.label(small(sub));
+                }
+            });
+        });
         ui.add_space(8.0);
     }
 
@@ -448,9 +457,10 @@ impl Ui {
 
         card(ui, |ui| {
             ui.horizontal(|ui| {
-                for (portable, ru, en) in [(false, "Установить", "Install"), (true, "Переносной режим", "Portable")] {
+                for (portable, ru, en) in [(false, "Обычная установка", "Standard install"), (true, "Переносная версия", "Portable")]
+                {
                     let on = self.portable == portable;
-                    if pill(ui, self.t(ru, en), if on { self.accent } else { LINE }, Color32::WHITE, 150.0).clicked() && !on {
+                    if pill(ui, self.t(ru, en), if on { self.accent } else { LINE }, Color32::WHITE, 190.0).clicked() && !on {
                         self.portable = portable;
                     }
                 }
@@ -866,11 +876,15 @@ fn badge(ui: &mut egui::Ui, color: Color32, ok: bool) {
 
 impl eframe::App for Ui {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        [0.0, 0.0, 0.0, 0.0]
+        [0.039, 0.039, 0.043, 1.0]
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let frame = egui::Frame::new().fill(BG).corner_radius(26).stroke(Stroke::new(1.0, LINE)).inner_margin(egui::Margin::symmetric(22, 8));
+        let frame = egui::Frame::new().fill(BG).inner_margin(egui::Margin::symmetric(22, 8));
+        self.frames += 1;
+        if self.frames == 3 {
+            winsys::round_window(&format!("{} Setup", self.app.name), [0x2c, 0x2c, 0x30]);
+        }
         egui::CentralPanel::default().frame(frame).show(ui, |ui| {
             self.titlebar(ui);
             let footer = matches!(self.page, Page::Options);

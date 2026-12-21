@@ -9,6 +9,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 use windows_sys::core::GUID;
 use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
 use windows_sys::Win32::System::Registry::{
@@ -18,7 +19,8 @@ use windows_sys::Win32::System::Registry::{
 use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE};
 use windows_sys::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Programs, FOLDERID_RoamingAppData, SHGetKnownFolderPath, ShellExecuteW};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowThreadProcessId, PostMessageW, SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, SW_SHOWNORMAL, WM_CLOSE, WM_SETTINGCHANGE,
+    EnumWindows, FindWindowW, GetWindowThreadProcessId, PostMessageW, SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, SW_SHOWNORMAL, WM_CLOSE,
+    WM_SETTINGCHANGE,
 };
 
 pub struct WinSys;
@@ -229,6 +231,22 @@ pub fn launch(exe: &Path) {
         cmd.creation_flags(0x0000_0008 | 0x0000_0200); // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     }
     let _ = cmd.spawn();
+}
+
+/// Скругляет углы безрамочного окна средствами Windows 11 и красит его границу (`border` в виде RGB).
+/// Прозрачное окно с OpenGL на Windows даёт белые уголки, поэтому окно обычное, а скругляет его сама система.
+/// На Windows 10 вызов ничего не делает, окно остаётся прямоугольным.
+pub fn round_window(title: &str, border: [u8; 3]) {
+    unsafe {
+        let hwnd = FindWindowW(std::ptr::null(), wide(title).as_ptr());
+        if hwnd.is_null() {
+            return;
+        }
+        let round: i32 = 2; // DWMWCP_ROUND
+        DwmSetWindowAttribute(hwnd, 33, &round as *const i32 as *const _, 4); // DWMWA_WINDOW_CORNER_PREFERENCE
+        let color: u32 = (border[2] as u32) << 16 | (border[1] as u32) << 8 | border[0] as u32;
+        DwmSetWindowAttribute(hwnd, 34, &color as *const u32 as *const _, 4); // DWMWA_BORDER_COLOR
+    }
 }
 
 /// Запускает программу с аргументами отдельно от установщика.
