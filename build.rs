@@ -3,6 +3,12 @@
 fn main() {
     let mut res = winresource::WindowsResource::new();
     res.set_icon("assets/logo.ico");
+    // Сведения о файле: Windows показывает их в «Свойствах», в диспетчере задач и в предупреждении SmartScreen.
+    res.set("ProductName", "MacroPilot");
+    res.set("FileDescription", "MacroPilot: макросы для Windows");
+    res.set("CompanyName", "dyrty11");
+    res.set("LegalCopyright", "MIT License, dyrty11");
+    res.set("InternalName", "MacroPilot");
     // Окно и консоль понимают масштаб экрана, поэтому координаты мыши не съезжают при 125% и выше.
     res.set_manifest(
         r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">

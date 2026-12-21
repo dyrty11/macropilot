@@ -20,6 +20,8 @@ fn resources(app: &str) {
     res.set_icon(&icon);
     res.set("ProductName", &format!("{name} Setup"));
     res.set("FileDescription", &format!("Установщик {name}"));
+    res.set("CompanyName", "dyrty11");
+    res.set("LegalCopyright", "MIT License, dyrty11");
     res.set_manifest(
         r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <application xmlns="urn:schemas-microsoft-com:asm.v3">
