@@ -18,6 +18,10 @@
 - Установщик: `installer/` (отдельный пакет `pilot-setup`, не в workspace), один код для MacroPilot и FilePilot (`INSTALLER_APP`). Описание, флаги, устройство и проверка в `installer/README.md`. Его собирают `build.yml` (job `installer`) и `release.yml` (в релиз кладётся `MacroPilotSetup.exe` и `.sha256`). Логика (`plan.rs`, `archive.rs`, `worker.rs`) через трейт `Sys` проверяется тестами без Windows: `cd installer && cargo test --lib --no-default-features`. Проверка окна: Xvfb + заглушки (список в `installer/README.md`) и `PILOT_DEMO=...`.
 - FilePilot получает свой установщик через workflow `installer.yml` в репозитории dyrty11/filepilot: он берёт исходники из этого репозитория (закреплённый коммит), собирает `FilePilotInstaller.exe` и кладёт в релиз рядом с прежним `FilePilotSetup.exe` на Inno Setup. Прежний не заменён: встроенное обновление FilePilot запускает именно его (регулярка `FilePilotSetup-X.Y.Z.exe`, флаги `/SILENT /CLOSEAPPLICATIONS /NORESTART /RELAUNCH=1`); менять после проверки владельцем на Windows.
 
+- Анти-АФК: `afk_macro(key, every, hold, wiggle_px)`; мышь идёт квадратом мелкими шагами (4 шага по `wiggle_px/4`, суммы по осям нулевые) и возвращается на место; пустая клавиша = только мышь. 2 пикселя (до 0.9.2) терялись.
+- Кнопка «Нажать клавишу» (`keys::capturable/pressed_name/modifiers_name`, опрос `input_win::pressed_keys`, `Capture`/`Target` в `app.rs`): вписывает клавишу или сочетание нажатием; пока ждём, `Hotkeys` очищены.
+- Версии 0.9.1–0.9.2: установщик без белых уголков и со значком программы; сведения о файле (издатель dyrty11) в exe и установщике; в README объяснён SmartScreen (без платной подписи убрать нельзя).
+
 ## Проверка без Windows (песочница Claude)
 - Логика: `cargo test --lib --no-default-features`.
 - Перед коммитом: `cargo fmt` (rustfmt.toml, ширина 160) и `cargo clippy --features typecheck --all-targets -- -D warnings`.

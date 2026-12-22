@@ -61,6 +61,11 @@ pub fn cursor_pixel() -> Option<(i32, i32, String)> {
     Some((p.x, p.y, format!("{r:02x}{g:02x}{b:02x}")))
 }
 
+/// Какие из `candidates` зажаты прямо сейчас (в любом окне).
+pub fn pressed_keys(candidates: &[u16]) -> Vec<u16> {
+    candidates.iter().copied().filter(|vk| unsafe { GetAsyncKeyState(*vk as i32) } as u16 & 0x8000 != 0).collect()
+}
+
 fn send(inputs: &[INPUT]) {
     unsafe {
         SendInput(inputs.len() as u32, inputs.as_ptr(), size_of::<INPUT>() as i32);

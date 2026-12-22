@@ -233,13 +233,21 @@ fn do_step<I: Input>(step: &Step, g: &mut Guard<I>, stop: &Stop, rng: &mut fastr
     Ok(true)
 }
 
-/// Макрос анти-АФК: раз в случайный промежуток нажимает клавишу и при желании чуть двигает мышь.
-pub fn afk_macro(key: &str, every: Ms, hold: Ms, wiggle: bool) -> Macro {
-    let mut steps = vec![Step { key: Some(key.to_string()), hold: Some(hold), ..Step::default() }];
-    if wiggle {
-        steps.push(Step { move_by: Some([2, 0]), ..Step::default() });
-        steps.push(Step { wait: Some(Ms::Range([40, 120])), ..Step::default() });
-        steps.push(Step { move_by: Some([-2, 0]), ..Step::default() });
+/// Макрос анти-АФК: раз в случайный промежуток нажимает клавишу (если она задана)
+/// и при желании двигает мышь на `wiggle` пикселей квадратом и возвращает на место.
+/// Движение мелкими шагами: так оно заметно системе и играм, а курсор приходит в исходную точку.
+pub fn afk_macro(key: &str, every: Ms, hold: Ms, wiggle: u32) -> Macro {
+    let mut steps = Vec::new();
+    if !key.trim().is_empty() {
+        steps.push(Step { key: Some(key.to_string()), hold: Some(hold), ..Step::default() });
+    }
+    if wiggle > 0 {
+        let n = 4u32;
+        let d = (wiggle / n).max(1) as i32;
+        for v in [[d, 0], [0, d], [-d, 0], [0, -d]] {
+            steps.push(Step { move_by: Some(v), times: Some(n), every: Some(Ms::Range([8, 16])), ..Step::default() });
+            steps.push(Step { wait: Some(Ms::Range([30, 70])), ..Step::default() });
+        }
     }
     steps.push(Step { wait: Some(every), ..Step::default() });
     Macro { name: "anti-afk".into(), repeat: 0, steps, ..Macro::default() }
@@ -432,9 +440,21 @@ mod tests {
 
     #[test]
     fn afk_macro_is_valid() {
-        let m = afk_macro("space", Ms::Range([30000, 60000]), Ms::Range([50, 120]), true);
+        let m = afk_macro("space", Ms::Range([30000, 60000]), Ms::Range([50, 120]), 12);
         m.validate().unwrap();
-        assert_eq!(m.steps.len(), 5);
+        assert_eq!(m.steps.len(), 10);
+        let moves: Vec<[i32; 2]> = m.steps.iter().filter_map(|s| s.move_by).collect();
+        assert_eq!(moves.iter().map(|v| v[0]).sum::<i32>(), 0);
+        assert_eq!(moves.iter().map(|v| v[1]).sum::<i32>(), 0);
+    }
+
+    #[test]
+    fn afk_macro_mouse_only_and_key_only() {
+        let m = afk_macro("", Ms::Fixed(1000), Ms::Fixed(50), 8);
+        m.validate().unwrap();
+        assert!(m.steps.iter().all(|s| s.key.is_none()));
+        let m = afk_macro("space", Ms::Fixed(1000), Ms::Fixed(50), 0);
+        assert_eq!(m.steps.len(), 2);
     }
 
     struct Screen {

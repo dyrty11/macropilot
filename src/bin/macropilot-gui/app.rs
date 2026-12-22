@@ -1,8 +1,8 @@
 use crate::tray::{self, Tray};
 use eframe::egui::{self, Color32, CornerRadius, RichText};
 use macropilot::editor::{macro_from_rows, rows_from_macro, Kind, Row};
-use macropilot::input_win::{active_window_title, Hotkeys};
-use macropilot::keys::{parse_combo, parse_key};
+use macropilot::input_win::{active_window_title, pressed_keys, Hotkeys};
+use macropilot::keys::{capturable, modifiers_name, parse_combo, parse_key, pressed_name};
 use macropilot::model::{Macro, Ms};
 use macropilot::runner::{afk_macro, click_macro};
 use macropilot::session::{Hub, RecordSession};
@@ -21,6 +21,7 @@ static PICKED: Mutex<Option<(usize, i32, i32, String)>> = Mutex::new(None);
 const BLUE: Color32 = Color32::from_rgb(0x2d, 0x6e, 0xe6);
 const ORANGE: Color32 = Color32::from_rgb(0xff, 0xa6, 0x4b);
 const CARD: Color32 = Color32::from_rgb(0x1c, 0x1c, 0x1e);
+const CARD_HI: Color32 = Color32::from_rgb(0x2c, 0x2c, 0x2e);
 const DEEP: Color32 = Color32::from_rgb(0x14, 0x14, 0x16);
 
 pub fn run() -> eframe::Result {
@@ -57,6 +58,24 @@ struct Afk {
     every: (u64, u64),
     hold: (u64, u64),
     wiggle: bool,
+    wiggle_px: u32,
+}
+
+/// Куда записать клавишу, которую нажмут после кнопки «Нажать клавишу».
+#[derive(Clone, Copy, PartialEq)]
+enum Target {
+    Row(usize),
+    Start,
+    Stop,
+    MacroHotkey,
+    AfkKey,
+}
+
+struct Capture {
+    target: Target,
+    combo: bool,
+    cands: Vec<u16>,
+    held: Vec<u16>,
 }
 
 #[derive(Clone)]
@@ -102,6 +121,7 @@ struct App {
     upd: Arc<Mutex<Upd>>,
     hub: Arc<Mutex<Hub>>,
     hotkeys: Hotkeys,
+    capture: Option<Capture>,
     macro_hotkey: String,
     macro_keys: Vec<(u16, String)>,
     mode: Mode,
@@ -184,7 +204,7 @@ impl App {
             repeat: 0,
             rows: vec![Row::new(Kind::Key), Row::new(Kind::Wait)],
             tab: Tab::Macro,
-            afk: Afk { key: "space".into(), every: (30, 60), hold: (50, 120), wiggle: false },
+            afk: Afk { key: "space".into(), every: (30, 60), hold: (50, 120), wiggle: false, wiggle_px: 12 },
             clicker: Clicker { button: "left".into(), every: (80, 120), hold: (20, 40) },
             minutes: 0,
             delay: 3,
@@ -195,6 +215,7 @@ impl App {
             grabbing: false,
             hub,
             hotkeys,
+            capture: None,
             macro_hotkey: String::new(),
             macro_keys: Vec::new(),
             mode: Mode::Idle,
@@ -255,7 +276,7 @@ impl App {
         self.window = s.window.clone();
         self.delay = s.delay;
         self.minutes = s.minutes;
-        self.afk = Afk { key: s.afk_key.clone(), every: s.afk_every, hold: s.afk_hold, wiggle: s.afk_wiggle };
+        self.afk = Afk { key: s.afk_key.clone(), every: s.afk_every, hold: s.afk_hold, wiggle: s.afk_wiggle, wiggle_px: s.afk_wiggle_px.clamp(1, 200) };
         self.clicker = Clicker { button: s.click_button.clone(), every: s.click_every, hold: s.click_hold };
         self.to_tray = s.to_tray;
         self.record_mouse = s.record_mouse;
@@ -278,6 +299,7 @@ impl App {
             afk_every: self.afk.every,
             afk_hold: self.afk.hold,
             afk_wiggle: self.afk.wiggle,
+            afk_wiggle_px: self.afk.wiggle_px,
             click_button: self.clicker.button.clone(),
             click_every: self.clicker.every,
             click_hold: self.clicker.hold,
@@ -343,6 +365,43 @@ impl App {
         macro_from_rows(&self.name, self.repeat, &self.macro_hotkey, &self.rows)
     }
 
+    /// Ждёт нажатия клавиши после кнопки «Нажать клавишу» и вписывает её имя в нужное поле.
+    fn poll_capture(&mut self, ctx: &egui::Context) {
+        let Some(cap) = self.capture.as_mut() else { return };
+        let pressed = pressed_keys(&cap.cands);
+        let done = if let Some(name) = pressed_name(&pressed, cap.combo) {
+            Some(name)
+        } else if pressed.is_empty() {
+            // Нажали и отпустили одни ctrl/shift/alt.
+            modifiers_name(&cap.held, cap.combo)
+        } else {
+            for vk in pressed {
+                if !cap.held.contains(&vk) {
+                    cap.held.push(vk);
+                }
+            }
+            None
+        };
+        match done {
+            Some(name) => {
+                let target = cap.target;
+                self.capture = None;
+                match target {
+                    Target::Row(i) => {
+                        if let Some(r) = self.rows.get_mut(i) {
+                            r.key = name;
+                        }
+                    }
+                    Target::Start => self.start_key = name,
+                    Target::Stop => self.stop_key = name,
+                    Target::MacroHotkey => self.macro_hotkey = name,
+                    Target::AfkKey => self.afk.key = name,
+                }
+            }
+            None => ctx.request_repaint_after(Duration::from_millis(30)),
+        }
+    }
+
     /// Макрос того, что открыто сейчас: вкладка «Макрос», «Анти-АФК» или «Автокликер».
     fn tab_macro(&self) -> Macro {
         match self.tab {
@@ -350,7 +409,7 @@ impl App {
                 self.afk.key.trim(),
                 Ms::Range([self.afk.every.0 * 1000, self.afk.every.1 * 1000]),
                 Ms::Range([self.afk.hold.0, self.afk.hold.1]),
-                self.afk.wiggle,
+                if self.afk.wiggle { self.afk.wiggle_px } else { 0 },
             ),
             Tab::Click => click_macro(
                 &self.clicker.button,
@@ -500,10 +559,30 @@ fn kind_combo(ui: &mut egui::Ui, i: usize, row: &mut Row) {
     });
 }
 
-fn row_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
+/// Кнопка «Нажать клавишу»: после клика следующая нажатая клавиша (или сочетание) вписывается в поле.
+fn capture_button(ui: &mut egui::Ui, active: bool) -> bool {
+    let (text, fill) = if active { ("Жмите клавишу...", ORANGE) } else { ("Нажать клавишу", CARD_HI) };
+    let color = if active { Color32::BLACK } else { Color32::WHITE };
+    ui.add(egui::Button::new(RichText::new(text).color(color)).fill(fill).corner_radius(14))
+        .on_hover_text("Нажмите кнопку, затем нужную клавишу на клавиатуре. Повторный клик отменяет.")
+        .clicked()
+}
+
+fn toggle_capture(cap: &mut Option<Capture>, target: Target, combo: bool) {
+    if cap.as_ref().is_some_and(|c| c.target == target) {
+        *cap = None;
+    } else {
+        *cap = Some(Capture { target, combo, cands: capturable(), held: Vec::new() });
+    }
+}
+
+fn row_edit(ui: &mut egui::Ui, i: usize, row: &mut Row, cap: &mut Option<Capture>) {
     match row.kind {
         Kind::Key => {
             ui.add(egui::TextEdit::singleline(&mut row.key).desired_width(140.0).hint_text("w или ctrl+c"));
+            if capture_button(ui, cap.as_ref().is_some_and(|c| c.target == Target::Row(i))) {
+                toggle_capture(cap, Target::Row(i), true);
+            }
             if parse_combo(&row.key).is_err() {
                 ui.colored_label(ORANGE, "нет такой клавиши");
             }
@@ -626,11 +705,16 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             sys_win::hide_main_window();
         }
+        self.poll_capture(&ctx);
         let start_vk = parse_key(&self.start_key).map(|k| k.vk).unwrap_or(0);
         let stop_vk = parse_key(&self.stop_key).map(|k| k.vk).unwrap_or(0);
         let mut watched: Vec<u16> = self.macro_keys.iter().map(|(vk, _)| *vk).collect();
         watched.push(start_vk);
         watched.retain(|vk| *vk != 0 && *vk != stop_vk);
+        if self.capture.is_some() {
+            // Пока ждём нажатие для поля, клавиши запуска не должны срабатывать.
+            watched.clear();
+        }
         if let Ok(mut keys) = self.hotkeys.keys.lock() {
             *keys = watched;
         }
@@ -703,8 +787,14 @@ impl eframe::App for App {
                     ui.add(egui::DragValue::new(&mut self.minutes).range(0..=100000).suffix(" мин")).on_hover_text("0 = работать, пока не остановите");
                     ui.label("Старт");
                     ui.add(egui::TextEdit::singleline(&mut self.start_key).desired_width(40.0));
+                    if capture_button(ui, self.capture.as_ref().is_some_and(|c| c.target == Target::Start)) {
+                        toggle_capture(&mut self.capture, Target::Start, false);
+                    }
                     ui.label("Аварийный стоп");
                     ui.add(egui::TextEdit::singleline(&mut self.stop_key).desired_width(40.0));
+                    if capture_button(ui, self.capture.as_ref().is_some_and(|c| c.target == Target::Stop)) {
+                        toggle_capture(&mut self.capture, Target::Stop, false);
+                    }
                     ui.label("Окно");
                     ui.add(egui::TextEdit::singleline(&mut self.window).hint_text("часть названия окна").desired_width(190.0));
                     if ui
@@ -877,13 +967,19 @@ impl eframe::App for App {
             ui.add_enabled_ui(!busy, |ui| match self.tab {
                 Tab::Afk => card(ui, |ui| {
                     ui.label(RichText::new("Анти-АФК").size(18.0).strong());
-                    ui.label("Раз в случайный промежуток нажимает клавишу, чтобы игра и система не считали вас ушедшим.");
+                    ui.label("Раз в случайный промежуток нажимает клавишу и (или) двигает мышь, чтобы игра и система не считали вас ушедшим.");
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         ui.label("Клавиша");
                         ui.add(egui::TextEdit::singleline(&mut self.afk.key).desired_width(90.0));
-                        if parse_key(&self.afk.key).is_err() {
+                        if capture_button(ui, self.capture.as_ref().is_some_and(|c| c.target == Target::AfkKey)) {
+                            toggle_capture(&mut self.capture, Target::AfkKey, false);
+                        }
+                        if !self.afk.key.trim().is_empty() && parse_key(&self.afk.key).is_err() {
                             ui.colored_label(ORANGE, "нет такой клавиши");
+                        }
+                        if self.afk.key.trim().is_empty() {
+                            ui.weak("пусто: только мышь");
                         }
                     });
                     ui.horizontal(|ui| {
@@ -894,7 +990,11 @@ impl eframe::App for App {
                         ui.label("Держать");
                         range_edit(ui, &mut self.afk.hold, " мс");
                     });
-                    ui.checkbox(&mut self.afk.wiggle, "Ещё слегка двигать мышь туда и обратно");
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut self.afk.wiggle, "Двигать мышь");
+                        ui.add_enabled(self.afk.wiggle, egui::DragValue::new(&mut self.afk.wiggle_px).range(1..=200).suffix(" пикс."))
+                            .on_hover_text("Курсор обходит квадрат такого размера и возвращается на место. Клавишу можно не задавать.");
+                    });
                     ui.add_space(4.0);
                     ui.weak("В онлайн-играх автоматические нажатия могут нарушать правила и вести к бану. Используйте в одиночных играх и для своих задач.");
                 }),
@@ -945,6 +1045,9 @@ impl eframe::App for App {
                             ui.add(egui::TextEdit::singleline(&mut self.macro_hotkey).hint_text("например f10").desired_width(80.0)).on_hover_text(
                                 "Запускает и останавливает этот макрос из любого окна, пока программа открыта. Не берите клавишу, которую макрос сам нажимает.",
                             );
+                            if capture_button(ui, self.capture.as_ref().is_some_and(|c| c.target == Target::MacroHotkey)) {
+                                toggle_capture(&mut self.capture, Target::MacroHotkey, false);
+                            }
                             if !self.macro_hotkey.trim().is_empty() && parse_key(&self.macro_hotkey).is_err() {
                                 ui.colored_label(ORANGE, "нет такой клавиши");
                             }
@@ -984,7 +1087,7 @@ impl eframe::App for App {
                                             }
                                         });
                                     });
-                                    ui.horizontal_wrapped(|ui| row_edit(ui, i, row));
+                                    ui.horizontal_wrapped(|ui| row_edit(ui, i, row, &mut self.capture));
                                 });
                         }
                         ui.add_space(4.0);

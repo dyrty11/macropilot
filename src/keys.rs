@@ -135,6 +135,52 @@ pub fn key_name(vk: u16) -> Option<String> {
     all_names().into_iter().find(|n| parse_key(n).map(|k| k.vk == vk).unwrap_or(false))
 }
 
+/// Коды всех клавиш, которые программа умеет нажимать (для кнопки «Нажать клавишу»).
+pub fn capturable() -> Vec<u16> {
+    let mut v: Vec<u16> = all_names().iter().filter_map(|n| parse_key(n).ok()).map(|k| k.vk).collect();
+    v.sort_unstable();
+    v.dedup();
+    v
+}
+
+fn is_mod_vk(vk: u16) -> bool {
+    matches!(vk, 0x10..=0x12)
+}
+
+fn mod_name(vk: u16) -> &'static str {
+    match vk {
+        0x10 => "shift",
+        0x11 => "ctrl",
+        _ => "alt",
+    }
+}
+
+/// Имя по набору зажатых клавиш, пока не отпущена обычная клавиша.
+/// `combo` включает сочетания («ctrl+c»), иначе берётся одна клавиша.
+pub fn pressed_name(pressed: &[u16], combo: bool) -> Option<String> {
+    let main = pressed.iter().copied().find(|vk| !is_mod_vk(*vk))?;
+    let name = key_name(main)?;
+    if !combo {
+        return Some(name);
+    }
+    let mut parts: Vec<&str> = [0x11u16, 0x10, 0x12].iter().filter(|m| pressed.contains(m)).map(|m| mod_name(*m)).collect();
+    parts.push(&name);
+    Some(parts.join("+"))
+}
+
+/// Имя из одних клавиш-модификаторов (ctrl, shift, alt), когда их нажали и отпустили без других клавиш.
+pub fn modifiers_name(held: &[u16], combo: bool) -> Option<String> {
+    let mods: Vec<u16> = [0x11u16, 0x10, 0x12].into_iter().filter(|m| held.contains(m)).collect();
+    if mods.is_empty() {
+        return None;
+    }
+    if combo {
+        Some(mods.iter().map(|m| mod_name(*m)).collect::<Vec<_>>().join("+"))
+    } else {
+        Some(mod_name(mods[0]).to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,5 +225,19 @@ mod tests {
     fn buttons() {
         assert_eq!(parse_button("Left").unwrap(), Button::Left);
         assert!(parse_button("x").is_err());
+    }
+
+    #[test]
+    fn capture_names() {
+        assert_eq!(pressed_name(&[0x11, 0x43], true).as_deref(), Some("ctrl+c"));
+        assert_eq!(pressed_name(&[0x11, 0x10, 0x43], true).as_deref(), Some("ctrl+shift+c"));
+        assert_eq!(pressed_name(&[0x11, 0x43], false).as_deref(), Some("c"));
+        assert_eq!(pressed_name(&[0x11], true), None);
+        assert_eq!(modifiers_name(&[0x10], false).as_deref(), Some("shift"));
+        assert_eq!(modifiers_name(&[0x11, 0x12], true).as_deref(), Some("ctrl+alt"));
+        assert_eq!(modifiers_name(&[], true), None);
+        assert!(capturable().contains(&0x20));
+        assert!(!capturable().contains(&0x01));
+        assert!(parse_combo(&pressed_name(&[0x12, 0x70], true).unwrap()).is_ok());
     }
 }

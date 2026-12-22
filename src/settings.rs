@@ -16,6 +16,8 @@ pub struct Settings {
     pub afk_every: (u64, u64),
     pub afk_hold: (u64, u64),
     pub afk_wiggle: bool,
+    /// Размах движения мыши в анти-АФК, пикселей.
+    pub afk_wiggle_px: u32,
     pub click_button: String,
     pub click_every: (u64, u64),
     pub click_hold: (u64, u64),
@@ -38,6 +40,7 @@ impl Default for Settings {
             afk_every: (30, 60),
             afk_hold: (50, 120),
             afk_wiggle: false,
+            afk_wiggle_px: 12,
             click_button: "left".into(),
             click_every: (80, 120),
             click_hold: (20, 40),

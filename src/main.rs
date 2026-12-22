@@ -18,7 +18,7 @@ const HELP: &str = "MacroPilot: макросы для Windows
 
   macropilot run макрос.json [--times N] [--delay СЕК] [--stop КЛАВИША] [--window ТЕКСТ] [--minutes N]
       выполнить макрос из файла (--times заменяет repeat, 0 значит без конца)
-  macropilot afk [--key space] [--every 30-60] [--hold 50-120] [--wiggle] [--delay СЕК] [--stop КЛАВИША] [--window ТЕКСТ] [--minutes N]
+  macropilot afk [--key space] [--every 30-60] [--hold 50-120] [--wiggle] [--wiggle-px 12] [--delay СЕК] [--stop КЛАВИША] [--window ТЕКСТ] [--minutes N]
       анти-АФК: раз в случайные 30-60 секунд нажать клавишу
   macropilot update [--yes]
       проверить обновление на GitHub; с --yes скачать, сверить SHA-256 и поставить
@@ -152,16 +152,27 @@ fn go() -> Result<(), String> {
             execute(&m, delay.unwrap_or(3), o.get("stop").unwrap_or("f8"), o.get("window").map(str::to_string), minutes(&o)?)?;
         }
         "afk" => {
-            let o = Opts::parse(rest, &["key", "every", "hold", "delay", "stop", "window", "minutes"])?;
+            let o = Opts::parse(rest, &["key", "every", "hold", "delay", "stop", "window", "minutes", "wiggle-px"])?;
             let key = o.get("key").unwrap_or("space");
-            parse_key(key)?;
+            let key = if key == "none" { "" } else { key };
+            let px: u32 = match o.get("wiggle-px") {
+                Some(v) => v.parse().ok().filter(|n| (1..=200).contains(n)).ok_or("--wiggle-px: нужно число от 1 до 200")?,
+                None if o.has("wiggle") => 12,
+                None => 0,
+            };
+            if key.is_empty() && px == 0 {
+                return Err("нужна клавиша (--key) или движение мыши (--wiggle)".into());
+            }
+            if !key.is_empty() {
+                parse_key(key)?;
+            }
             let every = range(o.get("every").unwrap_or("30-60"), 1000)?;
             let hold = range(o.get("hold").unwrap_or("50-120"), 1)?;
             if every.max() == 0 {
                 return Err("--every: интервал должен быть больше нуля".into());
             }
             let delay = o.get("delay").map(|d| d.parse().map_err(|_| "--delay: нужно целое число секунд".to_string())).transpose()?;
-            let m = afk_macro(key, every, hold, o.has("wiggle"));
+            let m = afk_macro(key, every, hold, px);
             execute(&m, delay.unwrap_or(3), o.get("stop").unwrap_or("f8"), o.get("window").map(str::to_string), minutes(&o)?)?;
         }
         other => return Err(format!("неизвестная команда «{other}», справка: macropilot help")),
