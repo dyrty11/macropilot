@@ -1,7 +1,7 @@
 //! Выполнение макроса. Само нажатие делает `Input`, поэтому логику можно проверять без Windows.
 
 use crate::keys::{parse_button, parse_combo, Button, Key};
-use crate::model::{color_close, parse_rgb, Action, Macro, Ms, Step};
+use crate::model::{color_close, parse_rgb, Action, IfColor, Macro, Ms, Step};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -122,12 +122,38 @@ pub fn run_progress<I: Input>(m: &Macro, input: &mut I, stop: &Stop, rng: &mut f
     let mut guard = Guard { input, keys: HashSet::new(), buttons: HashSet::new() };
     let mut report = Report::default();
     loop {
-        for (idx, step) in m.steps.iter().enumerate() {
+        // (шаг, сколько шагов пропустить на нём): ветка «иначе» после выполненной ветки «то»
+        let mut jumps: Vec<(usize, usize)> = Vec::new();
+        let mut idx = 0;
+        while idx < m.steps.len() {
+            if let Some(pos) = jumps.iter().position(|(at, _)| *at == idx) {
+                idx += jumps.remove(pos).1;
+                continue;
+            }
+            let step = &m.steps[idx];
             progress.current.store(idx, Ordering::Relaxed);
+            if let Some(c) = &step.if_color {
+                let Some(matched) = check_color(c, &mut guard, stop) else {
+                    report.stopped = true;
+                    return Ok(report);
+                };
+                report.steps += 1;
+                progress.steps.store(report.steps, Ordering::Relaxed);
+                if matched {
+                    if c.otherwise > 0 {
+                        jumps.push((idx + 1 + c.then, c.otherwise));
+                    }
+                    idx += 1;
+                } else {
+                    idx += 1 + c.then;
+                }
+                continue;
+            }
             if !do_step(step, &mut guard, stop, rng, &mut report, progress)? {
                 report.stopped = true;
                 return Ok(report);
             }
+            idx += 1;
         }
         report.rounds += 1;
         if m.repeat != 0 && report.rounds >= m.repeat {
@@ -138,6 +164,21 @@ pub fn run_progress<I: Input>(m: &Macro, input: &mut I, stop: &Stop, rng: &mut f
             return Ok(report);
         }
     }
+}
+
+/// Проверка условия по цвету. `None`, если макрос остановили, пока шло ожидание нужного окна.
+fn check_color<I: Input>(c: &IfColor, g: &mut Guard<I>, stop: &Stop) -> Option<bool> {
+    while !g.input.active() {
+        if !sleep_ms(100, stop) {
+            return None;
+        }
+    }
+    if stop.is_set() {
+        return None;
+    }
+    let want = parse_rgb(&c.color).ok()?;
+    let found = g.input.pixel(c.x, c.y).is_some_and(|p| color_close(p, want, c.tol.unwrap_or(10)));
+    Some(found != c.absent)
 }
 
 fn do_step<I: Input>(step: &Step, g: &mut Guard<I>, stop: &Stop, rng: &mut fastrand::Rng, report: &mut Report, progress: &Progress) -> Result<bool, String> {
@@ -200,6 +241,7 @@ fn do_step<I: Input>(step: &Step, g: &mut Guard<I>, stop: &Stop, rng: &mut fastr
                     return Ok(false);
                 }
             }
+            Action::IfColor(_) => {}
             Action::WaitColor(w) => {
                 let want = parse_rgb(&w.color)?;
                 let tol = w.tol.unwrap_or(10);
@@ -487,6 +529,34 @@ mod tests {
         let r = run(&m, &mut sc, &Stop::new(), &mut fastrand::Rng::with_seed(1)).unwrap();
         assert!(!r.stopped);
         assert_eq!(sc.log.len(), 2);
+    }
+
+    fn pressed(color: (u8, u8, u8), json: &str) -> String {
+        let m = Macro::from_json(json).unwrap();
+        let mut sc = Screen { left: 0, color, log: vec![] };
+        run(&m, &mut sc, &Stop::new(), &mut fastrand::Rng::with_seed(1)).unwrap();
+        sc.log
+            .iter()
+            .filter(|l| l.ends_with("true"))
+            .map(|l| char::from_u32(u32::from_str_radix(l.split(' ').nth(1).unwrap(), 16).unwrap()).unwrap().to_ascii_lowercase())
+            .collect()
+    }
+
+    #[test]
+    fn if_color_branches() {
+        let one = r#"{"repeat":1,"steps":[{"if_color":{"x":1,"y":1,"color":"ff0000","then":1,"else":1}},{"key":"a"},{"key":"b"},{"key":"c"}]}"#;
+        assert_eq!(pressed((255, 0, 0), one), "ac");
+        assert_eq!(pressed((0, 0, 0), one), "bc");
+        let absent = r#"{"repeat":1,"steps":[{"if_color":{"x":1,"y":1,"color":"ff0000","then":1,"absent":true}},{"key":"a"},{"key":"c"}]}"#;
+        assert_eq!(pressed((255, 0, 0), absent), "c");
+        assert_eq!(pressed((0, 0, 0), absent), "ac");
+        // вложенное условие внутри ветки «то»; считаются все шаги, включая тело вложенного
+        let nested = r#"{"repeat":1,"steps":[
+            {"if_color":{"x":1,"y":1,"color":"ff0000","then":3,"else":1}},
+            {"if_color":{"x":2,"y":2,"color":"ff0000","then":1,"else":1}},{"key":"a"},{"key":"b"},
+            {"key":"c"},{"key":"d"}]}"#;
+        assert_eq!(pressed((255, 0, 0), nested), "ad");
+        assert_eq!(pressed((0, 0, 0), nested), "cd");
     }
 
     #[test]

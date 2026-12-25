@@ -1,6 +1,6 @@
 [package]
 name = "macropilot"
-version = "0.9.3"
+version = "0.10.0"
 edition = "2021"
 description = "Макросы для Windows: окно с редактором, запись нажатий, анти-АФК, аварийная остановка"
 license = "MIT"

@@ -1,6 +1,6 @@
 //! Строка редактора: удобное для окна представление шага макроса.
 
-use crate::model::{ColorWait, Macro, Ms, Step};
+use crate::model::{ColorWait, IfColor, Macro, Ms, Step};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -12,10 +12,11 @@ pub enum Kind {
     Scroll,
     Wait,
     WaitColor,
+    IfColor,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 8] = [Kind::Key, Kind::Text, Kind::Click, Kind::Move, Kind::MoveTo, Kind::Scroll, Kind::Wait, Kind::WaitColor];
+    pub const ALL: [Kind; 9] = [Kind::Key, Kind::Text, Kind::Click, Kind::Move, Kind::MoveTo, Kind::Scroll, Kind::Wait, Kind::WaitColor, Kind::IfColor];
     pub fn label(self) -> &'static str {
         match self {
             Kind::Key => "Клавиша",
@@ -26,6 +27,7 @@ impl Kind {
             Kind::Scroll => "Колесо",
             Kind::Wait => "Пауза",
             Kind::WaitColor => "Ждать цвет",
+            Kind::IfColor => "Если цвет",
         }
     }
 }
@@ -55,6 +57,12 @@ pub struct Row {
     pub gone: bool,
     /// Остановить макрос, если время вышло.
     pub stop_on_timeout: bool,
+    /// «Если цвет»: сколько следующих шагов выполнить, если цвет совпал.
+    pub then: usize,
+    /// «Если цвет»: сколько шагов за ними выполнить, если не совпал.
+    pub otherwise: usize,
+    /// «Если цвет»: обратное условие, «если цвета нет».
+    pub absent: bool,
 }
 
 impl Row {
@@ -76,6 +84,9 @@ impl Row {
             timeout: 0,
             gone: false,
             stop_on_timeout: false,
+            then: 1,
+            otherwise: 0,
+            absent: false,
         }
     }
 
@@ -119,6 +130,16 @@ impl Row {
                 r.gone = w.gone;
                 r.stop_on_timeout = w.stop;
             }
+            crate::model::Action::IfColor(c) => {
+                r.kind = Kind::IfColor;
+                r.x = c.x;
+                r.y = c.y;
+                r.color = c.color.trim().trim_start_matches('#').to_lowercase();
+                r.tol = c.tol.unwrap_or(10);
+                r.then = c.then;
+                r.otherwise = c.otherwise;
+                r.absent = c.absent;
+            }
         }
         if let Some(h) = s.hold {
             r.hold = pair(h);
@@ -143,6 +164,17 @@ impl Row {
             Kind::MoveTo => s.move_to = Some([self.x, self.y]),
             Kind::Scroll => s.scroll = Some(self.scroll),
             Kind::Wait => s.wait = Some(ms(self.wait)),
+            Kind::IfColor => {
+                s.if_color = Some(IfColor {
+                    x: self.x,
+                    y: self.y,
+                    color: self.color.trim().trim_start_matches('#').to_lowercase(),
+                    tol: (self.tol != 10).then_some(self.tol),
+                    then: self.then,
+                    otherwise: self.otherwise,
+                    absent: self.absent,
+                })
+            }
             Kind::WaitColor => {
                 s.wait_color = Some(ColorWait {
                     x: self.x,
@@ -184,6 +216,25 @@ fn ms((a, b): (u64, u64)) -> Ms {
     }
 }
 
+/// Глубина каждой строки списка: шаги внутри «Если цвет» (ветки «то» и «иначе») идут глубже условия.
+pub fn depths(rows: &[Row]) -> Vec<usize> {
+    let mut ends: Vec<usize> = Vec::new(); // конец (не включая) каждого открытого блока
+    let mut out = Vec::with_capacity(rows.len());
+    for (i, r) in rows.iter().enumerate() {
+        while ends.last().is_some_and(|e| i >= *e) {
+            ends.pop();
+        }
+        out.push(ends.len());
+        if r.kind == Kind::IfColor {
+            let end = (i + 1 + r.then + r.otherwise).min(rows.len());
+            if end > i + 1 {
+                ends.push(end);
+            }
+        }
+    }
+    out
+}
+
 pub fn rows_from_macro(m: &Macro) -> Result<Vec<Row>, String> {
     m.steps.iter().enumerate().map(|(i, s)| Row::from_step(s).map_err(|e| format!("шаг {}: {e}", i + 1))).collect()
 }
@@ -219,6 +270,21 @@ mod tests {
         let s = Row::new(Kind::Key).to_step();
         let t = serde_json::to_string(&s).unwrap();
         assert_eq!(t, r#"{"key":"space"}"#);
+    }
+
+    /// Глубина вложенности каждой строки: тела условий («то» и «иначе») сдвигаются вправо.
+    #[test]
+    fn nesting_depths() {
+        let mut a = Row::new(Kind::IfColor);
+        a.then = 3;
+        a.otherwise = 1;
+        let mut b = Row::new(Kind::IfColor);
+        b.then = 1;
+        b.otherwise = 1;
+        let rows = vec![a, b, Row::new(Kind::Key), Row::new(Kind::Key), Row::new(Kind::Key), Row::new(Kind::Key)];
+        assert_eq!(depths(&rows), vec![0, 1, 2, 2, 1, 0]);
+        let r = rows_from_macro(&macro_from_rows("t", 1, "", &rows)).unwrap();
+        assert_eq!(r, rows);
     }
 
     #[test]

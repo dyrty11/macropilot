@@ -67,6 +67,33 @@ pub struct ColorWait {
     pub stop: bool,
 }
 
+/// Условие по цвету пикселя: «если цвет есть, выполнить следующие `then` шагов, иначе следующие `else` шагов».
+/// Шаги ветвей идут в списке сразу после этого шага: сначала `then` штук, затем `else` штук.
+/// Условия можно вкладывать: счёт шагов включает и тела вложенных условий.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct IfColor {
+    pub x: i32,
+    pub y: i32,
+    /// Цвет `RRGGBB`, можно с `#`.
+    pub color: String,
+    /// Допуск на каждый канал, по умолчанию 10.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tol: Option<u8>,
+    /// Сколько следующих шагов выполнить, если цвет совпал.
+    pub then: usize,
+    /// Сколько шагов за ними выполнить, если цвет не совпал.
+    #[serde(default, rename = "else", skip_serializing_if = "is_zero")]
+    pub otherwise: usize,
+    /// Обратное условие: «если цвета нет».
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub absent: bool,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
 fn is_false(b: &bool) -> bool {
     !*b
 }
@@ -113,6 +140,9 @@ pub struct Step {
     /// Ждать цвет пикселя на экране.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait_color: Option<ColorWait>,
+    /// Условие по цвету пикселя (ветки идут следующими шагами).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub if_color: Option<IfColor>,
     /// Сколько держать клавишу или кнопку, по умолчанию 50 мс.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hold: Option<Ms>,
@@ -134,6 +164,7 @@ pub enum Action {
     Scroll(i32),
     Wait(Ms),
     WaitColor(ColorWait),
+    IfColor(IfColor),
 }
 
 impl Step {
@@ -163,9 +194,12 @@ impl Step {
         if let Some(c) = &self.wait_color {
             found.push(Action::WaitColor(c.clone()));
         }
+        if let Some(c) = &self.if_color {
+            found.push(Action::IfColor(c.clone()));
+        }
         match found.len() {
             1 => Ok(found.remove(0)),
-            0 => Err("в шаге нет действия (key, type, click, move, move_to, scroll, wait или wait_color)".into()),
+            0 => Err("в шаге нет действия (key, type, click, move, move_to, scroll, wait, wait_color или if_color)".into()),
             _ => Err("в шаге больше одного действия, разделите на два шага".into()),
         }
     }
@@ -219,6 +253,18 @@ impl Macro {
                 }
                 Action::WaitColor(w) => {
                     parse_rgb(&w.color).map_err(|e| format!("шаг {n}: {e}"))?;
+                }
+                Action::IfColor(c) => {
+                    parse_rgb(&c.color).map_err(|e| format!("шаг {n}: {e}"))?;
+                    if c.then == 0 {
+                        return Err(format!("шаг {n}: в условии должен быть хотя бы один шаг «то»"));
+                    }
+                    if i + 1 + c.then + c.otherwise > self.steps.len() {
+                        return Err(format!("шаг {n}: после условия нет столько шагов ({} + {})", c.then, c.otherwise));
+                    }
+                    if s.times.is_some() {
+                        return Err(format!("шаг {n}: у условия нет повторов (times)"));
+                    }
                 }
                 _ => {}
             }
@@ -278,6 +324,17 @@ mod tests {
         assert_eq!(parse_rgb("#0a0B0c"), Ok((10, 11, 12)));
         assert!(color_close((100, 100, 100), (108, 95, 100), 10));
         assert!(!color_close((100, 100, 100), (120, 100, 100), 10));
+    }
+
+    #[test]
+    fn if_color_rules() {
+        let ok = r##"{"steps":[{"if_color":{"x":1,"y":2,"color":"#ff0000","then":1,"else":1}},{"key":"a"},{"key":"b"}]}"##;
+        assert!(Macro::from_json(ok).is_ok());
+        // шагов после условия меньше, чем сказано
+        assert!(Macro::from_json(r#"{"steps":[{"if_color":{"x":1,"y":2,"color":"ff0000","then":2}},{"key":"a"}]}"#).is_err());
+        // пустая ветка «то»
+        assert!(Macro::from_json(r#"{"steps":[{"if_color":{"x":1,"y":2,"color":"ff0000","then":0}},{"key":"a"}]}"#).is_err());
+        assert!(Macro::from_json(r#"{"steps":[{"if_color":{"x":1,"y":2,"color":"красный","then":1}},{"key":"a"}]}"#).is_err());
     }
 
     #[test]

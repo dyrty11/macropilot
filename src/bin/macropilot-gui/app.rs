@@ -458,7 +458,7 @@ impl App {
     /// Подставляет в шаг «Ждать цвет» точку, взятую кнопкой «Взять точку».
     fn apply_picked(&mut self) {
         let Some((i, x, y, color)) = PICKED.lock().unwrap().take() else { return };
-        if let Some(r) = self.rows.get_mut(i).filter(|r| r.kind == Kind::WaitColor) {
+        if let Some(r) = self.rows.get_mut(i).filter(|r| matches!(r.kind, Kind::WaitColor | Kind::IfColor)) {
             r.x = x;
             r.y = y;
             r.color = color;
@@ -625,6 +625,7 @@ fn row_edit(ui: &mut egui::Ui, i: usize, row: &mut Row, cap: &mut Option<Capture
             range_edit(ui, &mut row.wait, " мс");
         }
         Kind::WaitColor => color_edit(ui, i, row),
+        Kind::IfColor => if_edit(ui, i, row),
     }
     if matches!(row.kind, Kind::Key | Kind::Click) {
         ui.label("раз");
@@ -636,7 +637,8 @@ fn row_edit(ui: &mut egui::Ui, i: usize, row: &mut Row, cap: &mut Option<Capture
     }
 }
 
-fn color_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
+/// Общая часть шагов «Ждать цвет» и «Если цвет»: точка, цвет, кнопка «Взять точку», допуск.
+fn point_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
     ui.label("x");
     ui.add(egui::DragValue::new(&mut row.x));
     ui.label("y");
@@ -665,6 +667,20 @@ fn color_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
     }
     ui.label("допуск");
     ui.add(egui::DragValue::new(&mut row.tol).range(0..=100));
+}
+
+fn if_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
+    point_edit(ui, i, row);
+    ui.checkbox(&mut row.absent, "если цвета нет");
+    ui.label("то: шагов");
+    ui.add(egui::DragValue::new(&mut row.then).range(1..=500));
+    ui.label("иначе: шагов");
+    ui.add(egui::DragValue::new(&mut row.otherwise).range(0..=500))
+        .on_hover_text("Эти шаги идут сразу за шагами «то» и выполняются, если цвет не совпал. Условия можно вкладывать.");
+}
+
+fn color_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
+    point_edit(ui, i, row);
     ui.label("ждать, с");
     ui.add(egui::DragValue::new(&mut row.timeout).range(0..=86400)).on_hover_text("0: ждать без конца, пока не остановят");
     ui.checkbox(&mut row.gone, "пока исчезнет");
@@ -1060,35 +1076,41 @@ impl eframe::App for App {
                     let mut dup = None;
                     let n = self.rows.len();
                     egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                        let depths = macropilot::editor::depths(&self.rows);
                         for (i, row) in self.rows.iter_mut().enumerate() {
-                            egui::Frame::new()
-                                .fill(CARD)
-                                .corner_radius(20)
-                                .inner_margin(12.0)
-                                .stroke(if active_step == Some(i) { egui::Stroke::new(2.0, BLUE) } else { egui::Stroke::NONE })
-                                .show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.horizontal(|ui| {
-                                        ui.label(RichText::new(format!("{}", i + 1)).strong().size(16.0).color(BLUE));
-                                        kind_combo(ui, i, row);
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            if ui.add(egui::Button::new("Удалить").corner_radius(14)).clicked() {
-                                                remove = Some(i);
-                                            }
-                                            if ui.add(egui::Button::new("Копия").corner_radius(14)).on_hover_text("Дублировать шаг").clicked()
-                                            {
-                                                dup = Some(i);
-                                            }
-                                            if ui.add_enabled(i + 1 < n, egui::Button::new("Ниже").corner_radius(14)).clicked() {
-                                                down = Some(i);
-                                            }
-                                            if ui.add_enabled(i > 0, egui::Button::new("Выше").corner_radius(14)).clicked() {
-                                                up = Some(i);
-                                            }
+                            ui.horizontal(|ui| {
+                                ui.add_space(depths[i] as f32 * 28.0);
+                                ui.vertical(|ui| {
+                                    egui::Frame::new()
+                                        .fill(CARD)
+                                        .corner_radius(20)
+                                        .inner_margin(12.0)
+                                        .stroke(if active_step == Some(i) { egui::Stroke::new(2.0, BLUE) } else { egui::Stroke::NONE })
+                                        .show(ui, |ui| {
+                                            ui.set_width(ui.available_width());
+                                            ui.horizontal(|ui| {
+                                                ui.label(RichText::new(format!("{}", i + 1)).strong().size(16.0).color(BLUE));
+                                                kind_combo(ui, i, row);
+                                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                    if ui.add(egui::Button::new("Удалить").corner_radius(14)).clicked() {
+                                                        remove = Some(i);
+                                                    }
+                                                    if ui.add(egui::Button::new("Копия").corner_radius(14)).on_hover_text("Дублировать шаг").clicked()
+                                                    {
+                                                        dup = Some(i);
+                                                    }
+                                                    if ui.add_enabled(i + 1 < n, egui::Button::new("Ниже").corner_radius(14)).clicked() {
+                                                        down = Some(i);
+                                                    }
+                                                    if ui.add_enabled(i > 0, egui::Button::new("Выше").corner_radius(14)).clicked() {
+                                                        up = Some(i);
+                                                    }
+                                                });
+                                            });
+                                            ui.horizontal_wrapped(|ui| row_edit(ui, i, row, &mut self.capture));
                                         });
-                                    });
-                                    ui.horizontal_wrapped(|ui| row_edit(ui, i, row, &mut self.capture));
                                 });
+                            });
                         }
                         ui.add_space(4.0);
                         ui.horizontal_wrapped(|ui| {
