@@ -458,7 +458,7 @@ impl App {
     /// Подставляет в шаг «Ждать цвет» точку, взятую кнопкой «Взять точку».
     fn apply_picked(&mut self) {
         let Some((i, x, y, color)) = PICKED.lock().unwrap().take() else { return };
-        if let Some(r) = self.rows.get_mut(i).filter(|r| matches!(r.kind, Kind::WaitColor | Kind::IfColor)) {
+        if let Some(r) = self.rows.get_mut(i).filter(|r| matches!(r.kind, Kind::WaitColor | Kind::IfColor | Kind::WhileColor)) {
             r.x = x;
             r.y = y;
             r.color = color;
@@ -626,6 +626,7 @@ fn row_edit(ui: &mut egui::Ui, i: usize, row: &mut Row, cap: &mut Option<Capture
         }
         Kind::WaitColor => color_edit(ui, i, row),
         Kind::IfColor => if_edit(ui, i, row),
+        Kind::WhileColor => while_edit(ui, i, row),
     }
     if matches!(row.kind, Kind::Key | Kind::Click) {
         ui.label("раз");
@@ -677,6 +678,16 @@ fn if_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
     ui.label("иначе: шагов");
     ui.add(egui::DragValue::new(&mut row.otherwise).range(0..=500))
         .on_hover_text("Эти шаги идут сразу за шагами «то» и выполняются, если цвет не совпал. Условия можно вкладывать.");
+}
+
+fn while_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
+    point_edit(ui, i, row);
+    ui.checkbox(&mut row.absent, "пока цвета нет");
+    ui.label("шагов в цикле");
+    ui.add(egui::DragValue::new(&mut row.then).range(1..=500))
+        .on_hover_text("Столько следующих шагов повторяются, пока верно условие. Условие проверяется перед каждым проходом.");
+    ui.label("не больше раз");
+    ui.add(egui::DragValue::new(&mut row.max).range(0..=100000)).on_hover_text("0: без ограничения (останавливает стоп-клавиша)");
 }
 
 fn color_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {

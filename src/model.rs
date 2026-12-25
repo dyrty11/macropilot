@@ -90,6 +90,36 @@ pub struct IfColor {
     pub absent: bool,
 }
 
+/// Цикл «пока цвет»: пока цвет совпадает (или, с `absent`, пока его нет), выполнять следующие `body` шагов.
+/// Условие проверяется перед каждым проходом. Чтобы не зациклиться, можно задать `max` проходов; остановка стоп-клавишей работает всегда.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct WhileColor {
+    pub x: i32,
+    pub y: i32,
+    /// Цвет `RRGGBB`, можно с `#`.
+    pub color: String,
+    /// Допуск на каждый канал, по умолчанию 10.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tol: Option<u8>,
+    /// Сколько следующих шагов повторять (тела вложенных блоков входят в счёт).
+    pub body: usize,
+    /// Обратное условие: «пока цвета нет».
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub absent: bool,
+    /// Не больше стольких проходов (без значения: без ограничения).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<u32>,
+}
+
+/// Где кончается блок, который открывает шаг (не включая); `None`, если шаг не открывает блок.
+fn block_end(i: usize, s: &Step) -> Option<usize> {
+    if let Some(c) = &s.if_color {
+        return Some(i + 1 + c.then + c.otherwise);
+    }
+    s.while_color.as_ref().map(|c| i + 1 + c.body)
+}
+
 fn is_zero(n: &usize) -> bool {
     *n == 0
 }
@@ -143,6 +173,9 @@ pub struct Step {
     /// Условие по цвету пикселя (ветки идут следующими шагами).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub if_color: Option<IfColor>,
+    /// Цикл по цвету пикселя (тело идёт следующими шагами).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub while_color: Option<WhileColor>,
     /// Сколько держать клавишу или кнопку, по умолчанию 50 мс.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hold: Option<Ms>,
@@ -165,6 +198,7 @@ pub enum Action {
     Wait(Ms),
     WaitColor(ColorWait),
     IfColor(IfColor),
+    WhileColor(WhileColor),
 }
 
 impl Step {
@@ -197,9 +231,12 @@ impl Step {
         if let Some(c) = &self.if_color {
             found.push(Action::IfColor(c.clone()));
         }
+        if let Some(c) = &self.while_color {
+            found.push(Action::WhileColor(c.clone()));
+        }
         match found.len() {
             1 => Ok(found.remove(0)),
-            0 => Err("в шаге нет действия (key, type, click, move, move_to, scroll, wait, wait_color или if_color)".into()),
+            0 => Err("в шаге нет действия (key, type, click, move, move_to, scroll, wait, wait_color, if_color или while_color)".into()),
             _ => Err("в шаге больше одного действия, разделите на два шага".into()),
         }
     }
@@ -234,6 +271,7 @@ impl Macro {
             Some(h) => Some(crate::keys::parse_key(h).map_err(|e| format!("клавиша запуска: {e}"))?),
             None => None,
         };
+        let mut open: Vec<usize> = Vec::new(); // концы открытых блоков
         for (i, s) in self.steps.iter().enumerate() {
             let n = i + 1;
             match s.action().map_err(|e| format!("шаг {n}: {e}"))? {
@@ -266,7 +304,32 @@ impl Macro {
                         return Err(format!("шаг {n}: у условия нет повторов (times)"));
                     }
                 }
+                Action::WhileColor(c) => {
+                    parse_rgb(&c.color).map_err(|e| format!("шаг {n}: {e}"))?;
+                    if c.body == 0 {
+                        return Err(format!("шаг {n}: в цикле должен быть хотя бы один шаг"));
+                    }
+                    if i + 1 + c.body > self.steps.len() {
+                        return Err(format!("шаг {n}: после цикла нет столько шагов ({})", c.body));
+                    }
+                    if c.max == Some(0) {
+                        return Err(format!("шаг {n}: max должно быть больше нуля"));
+                    }
+                    if s.times.is_some() {
+                        return Err(format!("шаг {n}: у цикла нет повторов (times)"));
+                    }
+                }
                 _ => {}
+            }
+            if let Some(end) = block_end(i, s) {
+                // вложенный блок должен целиком лежать внутри внешнего
+                while open.last().is_some_and(|e| i >= *e) {
+                    open.pop();
+                }
+                if open.last().is_some_and(|e| end > *e) {
+                    return Err(format!("шаг {n}: блок выходит за границы внешнего блока"));
+                }
+                open.push(end);
             }
             if s.times == Some(0) {
                 return Err(format!("шаг {n}: times должно быть больше нуля"));
@@ -324,6 +387,18 @@ mod tests {
         assert_eq!(parse_rgb("#0a0B0c"), Ok((10, 11, 12)));
         assert!(color_close((100, 100, 100), (108, 95, 100), 10));
         assert!(!color_close((100, 100, 100), (120, 100, 100), 10));
+    }
+
+    #[test]
+    fn while_color_rules() {
+        let ok = r##"{"steps":[{"while_color":{"x":1,"y":2,"color":"#ff0000","body":2,"max":5}},{"key":"a"},{"key":"b"}]}"##;
+        assert!(Macro::from_json(ok).is_ok());
+        assert!(Macro::from_json(r#"{"steps":[{"while_color":{"x":1,"y":2,"color":"ff0000","body":0}},{"key":"a"}]}"#).is_err());
+        assert!(Macro::from_json(r#"{"steps":[{"while_color":{"x":1,"y":2,"color":"ff0000","body":3}},{"key":"a"}]}"#).is_err());
+        assert!(Macro::from_json(r#"{"steps":[{"while_color":{"x":1,"y":2,"color":"ff0000","body":1,"max":0}},{"key":"a"}]}"#).is_err());
+        // блок внутри блока не может выходить за внешний
+        let bad = r#"{"steps":[{"while_color":{"x":1,"y":2,"color":"ff0000","body":2}},{"if_color":{"x":1,"y":2,"color":"ff0000","then":2}},{"key":"a"},{"key":"b"}]}"#;
+        assert!(Macro::from_json(bad).is_err());
     }
 
     #[test]

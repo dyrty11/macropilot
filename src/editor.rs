@@ -1,6 +1,6 @@
 //! Строка редактора: удобное для окна представление шага макроса.
 
-use crate::model::{ColorWait, IfColor, Macro, Ms, Step};
+use crate::model::{ColorWait, IfColor, Macro, Ms, Step, WhileColor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -13,10 +13,12 @@ pub enum Kind {
     Wait,
     WaitColor,
     IfColor,
+    WhileColor,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 9] = [Kind::Key, Kind::Text, Kind::Click, Kind::Move, Kind::MoveTo, Kind::Scroll, Kind::Wait, Kind::WaitColor, Kind::IfColor];
+    pub const ALL: [Kind; 10] =
+        [Kind::Key, Kind::Text, Kind::Click, Kind::Move, Kind::MoveTo, Kind::Scroll, Kind::Wait, Kind::WaitColor, Kind::IfColor, Kind::WhileColor];
     pub fn label(self) -> &'static str {
         match self {
             Kind::Key => "Клавиша",
@@ -28,6 +30,7 @@ impl Kind {
             Kind::Wait => "Пауза",
             Kind::WaitColor => "Ждать цвет",
             Kind::IfColor => "Если цвет",
+            Kind::WhileColor => "Пока цвет",
         }
     }
 }
@@ -57,12 +60,14 @@ pub struct Row {
     pub gone: bool,
     /// Остановить макрос, если время вышло.
     pub stop_on_timeout: bool,
-    /// «Если цвет»: сколько следующих шагов выполнить, если цвет совпал.
+    /// «Если цвет»: сколько следующих шагов выполнить, если цвет совпал. «Пока цвет»: сколько шагов в теле цикла.
     pub then: usize,
     /// «Если цвет»: сколько шагов за ними выполнить, если не совпал.
     pub otherwise: usize,
     /// «Если цвет»: обратное условие, «если цвета нет».
     pub absent: bool,
+    /// «Пока цвет»: не больше стольких проходов (0 без ограничения).
+    pub max: u32,
 }
 
 impl Row {
@@ -87,6 +92,7 @@ impl Row {
             then: 1,
             otherwise: 0,
             absent: false,
+            max: 0,
         }
     }
 
@@ -140,6 +146,16 @@ impl Row {
                 r.otherwise = c.otherwise;
                 r.absent = c.absent;
             }
+            crate::model::Action::WhileColor(c) => {
+                r.kind = Kind::WhileColor;
+                r.x = c.x;
+                r.y = c.y;
+                r.color = c.color.trim().trim_start_matches('#').to_lowercase();
+                r.tol = c.tol.unwrap_or(10);
+                r.then = c.body;
+                r.absent = c.absent;
+                r.max = c.max.unwrap_or(0);
+            }
         }
         if let Some(h) = s.hold {
             r.hold = pair(h);
@@ -173,6 +189,17 @@ impl Row {
                     then: self.then,
                     otherwise: self.otherwise,
                     absent: self.absent,
+                })
+            }
+            Kind::WhileColor => {
+                s.while_color = Some(WhileColor {
+                    x: self.x,
+                    y: self.y,
+                    color: self.color.trim().trim_start_matches('#').to_lowercase(),
+                    tol: (self.tol != 10).then_some(self.tol),
+                    body: self.then,
+                    absent: self.absent,
+                    max: (self.max > 0).then_some(self.max),
                 })
             }
             Kind::WaitColor => {
@@ -216,7 +243,7 @@ fn ms((a, b): (u64, u64)) -> Ms {
     }
 }
 
-/// Глубина каждой строки списка: шаги внутри «Если цвет» (ветки «то» и «иначе») идут глубже условия.
+/// Глубина каждой строки списка: шаги внутри «Если цвет» (ветки «то» и «иначе») и «Пока цвет» идут глубже самого блока.
 pub fn depths(rows: &[Row]) -> Vec<usize> {
     let mut ends: Vec<usize> = Vec::new(); // конец (не включая) каждого открытого блока
     let mut out = Vec::with_capacity(rows.len());
@@ -225,8 +252,13 @@ pub fn depths(rows: &[Row]) -> Vec<usize> {
             ends.pop();
         }
         out.push(ends.len());
-        if r.kind == Kind::IfColor {
-            let end = (i + 1 + r.then + r.otherwise).min(rows.len());
+        let span = match r.kind {
+            Kind::IfColor => r.then + r.otherwise,
+            Kind::WhileColor => r.then,
+            _ => 0,
+        };
+        if span > 0 {
+            let end = (i + 1 + span).min(rows.len());
             if end > i + 1 {
                 ends.push(end);
             }
@@ -285,6 +317,19 @@ mod tests {
         assert_eq!(depths(&rows), vec![0, 1, 2, 2, 1, 0]);
         let r = rows_from_macro(&macro_from_rows("t", 1, "", &rows)).unwrap();
         assert_eq!(r, rows);
+    }
+
+    #[test]
+    fn while_row_roundtrip() {
+        let mut w = Row::new(Kind::WhileColor);
+        w.then = 2;
+        w.absent = true;
+        w.max = 7;
+        w.color = "#00FF00".into();
+        let rows = vec![w, Row::new(Kind::Key), Row::new(Kind::Key), Row::new(Kind::Key)];
+        assert_eq!(depths(&rows), vec![0, 1, 1, 0]);
+        let back = rows_from_macro(&macro_from_rows("t", 1, "", &rows)).unwrap();
+        assert_eq!((back[0].kind, back[0].then, back[0].absent, back[0].max, back[0].color.as_str()), (Kind::WhileColor, 2, true, 7, "00ff00"));
     }
 
     #[test]
