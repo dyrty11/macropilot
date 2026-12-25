@@ -50,7 +50,6 @@ struct Ui {
     desktop: bool,
     start_menu: bool,
     add_path: bool,
-    launch: bool,
     version: Option<String>,
     show_changes: bool,
     note: Option<String>,
@@ -229,7 +228,6 @@ impl Ui {
             desktop: cli.desktop.unwrap_or(prev.as_ref().is_some_and(|m| m.desktop)),
             start_menu: prev.as_ref().map(|m| m.start_menu).unwrap_or(true),
             add_path: prev.as_ref().is_some_and(|m| m.add_path),
-            launch: true,
             version: cli.version.clone(),
             show_changes: demo.as_deref() == Some("changes"),
             note: None,
@@ -344,7 +342,8 @@ impl Ui {
             pinned: cfg::pinned_version().map(String::from),
             zip: self.cli.zip.clone(),
             force_close: self.cli.close_apps || self.cli.relaunch || self.cli.silent,
-            launch: self.launch && !self.portable || self.cli.relaunch,
+            // сама программа запускается только по кнопке «Запустить» на последнем экране; исключение: тихое обновление изнутри программы (--relaunch)
+            launch: self.cli.relaunch,
             self_exe: std::env::current_exe().ok(),
         };
         self.progress = Arc::new(Mutex::new(Progress::default()));
@@ -516,10 +515,6 @@ impl Ui {
                         let l = self.t("Добавить в PATH (команда macropilot в консоли)", "Add to PATH (macropilot command in a console)").to_string();
                         ui.checkbox(&mut self.add_path, l);
                     }
-                }
-                {
-                    let l = self.t("Запустить после установки", "Launch when finished").to_string();
-                    ui.checkbox(&mut self.launch, l);
                 }
             });
         }
