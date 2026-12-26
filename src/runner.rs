@@ -19,6 +19,14 @@ pub trait Input {
     fn pixel(&mut self, _x: i32, _y: i32) -> Option<(u8, u8, u8)> {
         None
     }
+    /// Снимок области экрана (x, y, ширина, высота; физические пиксели). `None`, если снять нельзя.
+    fn grab(&mut self, _x: i32, _y: i32, _w: i32, _h: i32) -> Option<crate::image::Image> {
+        None
+    }
+    /// Весь экран (x, y, ширина, высота); при нескольких мониторах начало может быть отрицательным.
+    fn screen_rect(&mut self) -> Option<[i32; 4]> {
+        None
+    }
     /// Можно ли сейчас нажимать. Если макрос привязан к окну игры, а активно другое окно, возвращает false.
     fn active(&mut self) -> bool {
         true
@@ -277,6 +285,47 @@ fn do_step<I: Input>(step: &Step, g: &mut Guard<I>, stop: &Stop, rng: &mut fastr
                 }
             }
             Action::IfColor(_) | Action::WhileColor(_) => {}
+            Action::FindImage(f) => {
+                let tpl = crate::image::from_parts(f.image.w, f.image.h, &f.image.data)?;
+                let tol = f.tol.unwrap_or(16);
+                let end = f.timeout.filter(|t| *t > 0).map(|t| Instant::now() + Duration::from_secs(t));
+                loop {
+                    if g.input.active() {
+                        let area = f.region.or_else(|| g.input.screen_rect());
+                        if let Some([ax, ay, aw, ah]) = area {
+                            if let Some(frame) = g.input.grab(ax, ay, aw, ah) {
+                                let hit = crate::image::find(&frame, &tpl, tol);
+                                if hit.is_some() != f.gone {
+                                    if let Some((hx, hy)) = hit {
+                                        let [dx, dy] = f.offset.unwrap_or([0, 0]);
+                                        let (cx, cy) = (ax + hx as i32 + tpl.w as i32 / 2 + dx, ay + hy as i32 + tpl.h as i32 / 2 + dy);
+                                        if let Some(name) = &f.click {
+                                            g.input.move_to(cx, cy);
+                                            let b = parse_button(name)?;
+                                            g.button(b, true);
+                                            let ok = sleep_ms(hold.pick(rng), stop);
+                                            g.button(b, false);
+                                            if !ok {
+                                                return Ok(false);
+                                            }
+                                        }
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if end.is_some_and(|e| Instant::now() >= e) {
+                        if f.stop {
+                            return Ok(false);
+                        }
+                        break;
+                    }
+                    if !sleep_ms(250, stop) {
+                        return Ok(false);
+                    }
+                }
+            }
             Action::WaitColor(w) => {
                 let want = parse_rgb(&w.color)?;
                 let tol = w.tol.unwrap_or(10);
@@ -624,6 +673,116 @@ mod tests {
             {"while_color":{"x":1,"y":1,"color":"ff0000","body":3,"absent":true}},
             {"if_color":{"x":1,"y":1,"color":"ff0000","then":1,"else":1}},{"key":"a"},{"key":"b"},{"key":"c"}]}"#;
         assert_eq!(pressed_after(4, with_if), "bbc");
+    }
+
+    /// Экран из шумных пикселей, в одно место вставлен образец.
+    struct Monitor {
+        frame: crate::image::Image,
+        shown_after: u32,
+        grabs: u32,
+        log: Vec<String>,
+    }
+    impl Input for Monitor {
+        fn key(&mut self, k: Key, down: bool) {
+            self.log.push(format!("key {:x} {}", k.vk, down));
+        }
+        fn button(&mut self, b: Button, down: bool) {
+            self.log.push(format!("button {b:?} {down}"));
+        }
+        fn move_by(&mut self, _: i32, _: i32) {}
+        fn move_to(&mut self, x: i32, y: i32) {
+            self.log.push(format!("move {x} {y}"));
+        }
+        fn scroll(&mut self, _: i32) {}
+        fn screen_rect(&mut self) -> Option<[i32; 4]> {
+            Some([0, 0, self.frame.w as i32, self.frame.h as i32])
+        }
+        fn grab(&mut self, x: i32, y: i32, w: i32, h: i32) -> Option<crate::image::Image> {
+            self.grabs += 1;
+            // первые снимки пустые: картинка «появляется» позже
+            let (fw, fh) = (self.frame.w, self.frame.h);
+            let mut rgb = Vec::new();
+            for yy in y..y + h {
+                for xx in x..x + w {
+                    let i = (yy as usize * fw + xx as usize) * 3;
+                    if self.grabs > self.shown_after {
+                        rgb.extend_from_slice(&self.frame.rgb[i..i + 3]);
+                    } else {
+                        rgb.extend_from_slice(&[0, 0, 0]);
+                    }
+                }
+            }
+            let _ = fh;
+            crate::image::Image::new(w as usize, h as usize, rgb).ok()
+        }
+    }
+
+    fn monitor(shown_after: u32) -> (Monitor, crate::model::ImageSpec) {
+        let (w, h) = (90usize, 60usize);
+        let mut rgb = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                let v = (x * 7919 + y * 104729 + x * y * 31) as u32;
+                rgb.extend([(v % 251) as u8, (v / 3 % 241) as u8, (v / 7 % 239) as u8]);
+            }
+        }
+        let frame = crate::image::Image::new(w, h, rgb).unwrap();
+        // образец 12x10 из точки (40, 25)
+        let mut t = Vec::new();
+        for y in 0..10 {
+            for x in 0..12 {
+                let i = ((25 + y) * w + 40 + x) * 3;
+                t.extend_from_slice(&frame.rgb[i..i + 3]);
+            }
+        }
+        (Monitor { frame, shown_after, grabs: 0, log: vec![] }, crate::model::ImageSpec { w: 12, h: 10, data: crate::image::encode(&t) })
+    }
+
+    #[test]
+    fn find_image_waits_and_clicks() {
+        let (mut mon, spec) = monitor(2);
+        let json = format!(
+            r#"{{"repeat":1,"steps":[{{"find_image":{{"image":{},"timeout":10,"click":"left","offset":[1,2]}}}}]}}"#,
+            serde_json::to_string(&spec).unwrap()
+        );
+        let m = Macro::from_json(&json).unwrap();
+        let r = run(&m, &mut mon, &Stop::new(), &mut fastrand::Rng::with_seed(1)).unwrap();
+        assert!(!r.stopped);
+        assert!(mon.grabs >= 3, "картинка появилась не сразу");
+        // центр: 40 + 6 + 1, 25 + 5 + 2
+        assert_eq!(mon.log[0], "move 47 32");
+        assert!(mon.log.iter().any(|l| l.ends_with("true")) && mon.log.iter().any(|l| l.ends_with("false")));
+    }
+
+    #[test]
+    fn find_image_timeout_and_gone() {
+        let (mut mon, spec) = monitor(0);
+        let img = serde_json::to_string(&spec).unwrap();
+        // область поиска без образца: время выходит, макрос идёт дальше
+        let go = format!(r#"{{"repeat":1,"steps":[{{"find_image":{{"image":{img},"timeout":1,"region":[0,0,30,20]}}}},{{"key":"a"}}]}}"#);
+        let r = run(&Macro::from_json(&go).unwrap(), &mut mon, &Stop::new(), &mut fastrand::Rng::with_seed(1)).unwrap();
+        assert!(!r.stopped && mon.log.len() == 2);
+        // то же со стоп-флагом
+        let (mut mon, _) = monitor(0);
+        let halt = format!(r#"{{"repeat":1,"steps":[{{"find_image":{{"image":{img},"timeout":1,"region":[0,0,30,20],"stop":true}}}},{{"key":"a"}}]}}"#);
+        let r = run(&Macro::from_json(&halt).unwrap(), &mut mon, &Stop::new(), &mut fastrand::Rng::with_seed(1)).unwrap();
+        assert!(r.stopped && mon.log.is_empty());
+        // «пока исчезнет»: в области образца нет, значит сразу дальше
+        let (mut mon, _) = monitor(0);
+        let gone = format!(r#"{{"repeat":1,"steps":[{{"find_image":{{"image":{img},"gone":true,"region":[0,0,30,20]}}}},{{"key":"a"}}]}}"#);
+        let r = run(&Macro::from_json(&gone).unwrap(), &mut mon, &Stop::new(), &mut fastrand::Rng::with_seed(1)).unwrap();
+        assert!(!r.stopped && mon.log.len() == 2);
+    }
+
+    #[test]
+    fn find_image_validation() {
+        let spec = r#"{"w":4,"h":4,"data":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}"#;
+        let _ = spec;
+        assert!(Macro::from_json(r#"{"steps":[{"find_image":{"image":{"w":4,"h":4,"data":"AAAA"}}}]}"#).is_err());
+        let ok = format!(r#"{{"steps":[{{"find_image":{{"image":{{"w":4,"h":4,"data":"{}"}},"click":"mouse9"}}}}]}}"#, crate::image::encode(&[0u8; 48]));
+        assert!(Macro::from_json(&ok).is_err());
+        let ok = format!(r#"{{"steps":[{{"find_image":{{"image":{{"w":4,"h":4,"data":"{}"}},"click":"left"}}}}]}}"#, crate::image::encode(&[0u8; 48]));
+        assert!(Macro::from_json(&ok).is_ok());
     }
 
     #[test]

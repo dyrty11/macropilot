@@ -1,4 +1,5 @@
 pub mod editor;
+pub mod image;
 pub mod keys;
 pub mod model;
 pub mod record;

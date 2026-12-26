@@ -17,6 +17,8 @@ use std::time::Duration;
 
 /// Точка, взятая под курсором: (номер шага, x, y, цвет `RRGGBB`).
 static PICKED: Mutex<Option<(usize, i32, i32, String)>> = Mutex::new(None);
+/// Образец, снятый кнопкой «Взять образец»: номер шага и картинка.
+static PICKED_IMG: Mutex<Option<(usize, macropilot::model::ImageSpec)>> = Mutex::new(None);
 
 const BLUE: Color32 = Color32::from_rgb(0x2d, 0x6e, 0xe6);
 const ORANGE: Color32 = Color32::from_rgb(0xff, 0xa6, 0x4b);
@@ -457,6 +459,13 @@ impl App {
 
     /// Подставляет в шаг «Ждать цвет» точку, взятую кнопкой «Взять точку».
     fn apply_picked(&mut self) {
+        if let Some((i, spec)) = PICKED_IMG.lock().unwrap().take() {
+            if let Some(r) = self.rows.get_mut(i).filter(|r| r.kind == Kind::FindImage) {
+                let (w, h) = (spec.w, spec.h);
+                r.image = Some(spec);
+                self.say(format!("Образец снят: {w}x{h} пикселей."), false);
+            }
+        }
         let Some((i, x, y, color)) = PICKED.lock().unwrap().take() else { return };
         if let Some(r) = self.rows.get_mut(i).filter(|r| matches!(r.kind, Kind::WaitColor | Kind::IfColor | Kind::WhileColor)) {
             r.x = x;
@@ -627,6 +636,7 @@ fn row_edit(ui: &mut egui::Ui, i: usize, row: &mut Row, cap: &mut Option<Capture
         Kind::WaitColor => color_edit(ui, i, row),
         Kind::IfColor => if_edit(ui, i, row),
         Kind::WhileColor => while_edit(ui, i, row),
+        Kind::FindImage => find_edit(ui, i, row),
     }
     if matches!(row.kind, Kind::Key | Kind::Click) {
         ui.label("раз");
@@ -688,6 +698,88 @@ fn while_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
         .on_hover_text("Столько следующих шагов повторяются, пока верно условие. Условие проверяется перед каждым проходом.");
     ui.label("не больше раз");
     ui.add(egui::DragValue::new(&mut row.max).range(0..=100000)).on_hover_text("0: без ограничения (останавливает стоп-клавиша)");
+}
+
+/// Маленькая картинка образца в строке шага.
+fn sample_preview(ui: &mut egui::Ui, spec: &macropilot::model::ImageSpec) {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    spec.data.hash(&mut hasher);
+    let id = ui.make_persistent_id(("sample", hasher.finish()));
+    let ctx = ui.ctx().clone();
+    let tex: Option<egui::TextureHandle> = ctx.data(|d| d.get_temp(id));
+    let tex = match tex {
+        Some(t) => t,
+        None => {
+            let Ok(img) = macropilot::image::from_parts(spec.w, spec.h, &spec.data) else {
+                ui.colored_label(ORANGE, "образец повреждён");
+                return;
+            };
+            let t = ctx.load_texture("sample", egui::ColorImage::from_rgb([img.w, img.h], &img.rgb), egui::TextureOptions::NEAREST);
+            ctx.data_mut(|d| d.insert_temp(id, t.clone()));
+            t
+        }
+    };
+    let scale = (48.0 / spec.w.max(spec.h) as f32).clamp(1.0, 4.0);
+    ui.add(egui::Image::new(&tex).fit_to_exact_size(egui::vec2(spec.w as f32 * scale, spec.h as f32 * scale)));
+}
+
+fn find_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
+    if ui
+        .button("Взять образец")
+        .on_hover_text("Через 3 секунды снимет квадрат вокруг курсора. Наведите мышь на то, что надо искать (кнопку, значок).")
+        .clicked()
+    {
+        let ctx = ui.ctx().clone();
+        let size = row.size as i32;
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(3));
+            if let Some(img) = macropilot::input_win::grab_around_cursor(size) {
+                let spec = macropilot::model::ImageSpec { w: img.w, h: img.h, data: macropilot::image::encode(&img.rgb) };
+                *PICKED_IMG.lock().unwrap() = Some((i, spec));
+            }
+            ctx.request_repaint();
+        });
+    }
+    ui.label("размер");
+    ui.add(egui::DragValue::new(&mut row.size).range(8..=128));
+    match row.image.clone() {
+        Some(spec) => {
+            sample_preview(ui, &spec);
+            ui.label(format!("{}x{}", spec.w, spec.h));
+        }
+        None => {
+            ui.colored_label(ORANGE, "образец не снят");
+        }
+    }
+    ui.label("клик");
+    egui::ComboBox::from_id_salt(("click_image", i))
+        .selected_text(match row.click.as_str() {
+            "" => "не кликать",
+            "left" => "левый",
+            "right" => "правый",
+            "middle" => "средний",
+            other => other,
+        })
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut row.click, String::new(), "не кликать");
+            ui.selectable_value(&mut row.click, "left".to_string(), "левый");
+            ui.selectable_value(&mut row.click, "right".to_string(), "правый");
+            ui.selectable_value(&mut row.click, "middle".to_string(), "средний");
+        });
+    ui.label("сдвиг x");
+    ui.add(egui::DragValue::new(&mut row.x)).on_hover_text("Смещение точки клика от центра образца");
+    ui.label("y");
+    ui.add(egui::DragValue::new(&mut row.y));
+    ui.label("допуск");
+    ui.add(egui::DragValue::new(&mut row.tol).range(0..=100))
+        .on_hover_text("Насколько может отличаться цвет каждого пикселя. Помогает при сжатии и сглаживании.");
+    ui.label("ждать, с");
+    ui.add(egui::DragValue::new(&mut row.timeout).range(0..=86400)).on_hover_text("0: ждать без конца, пока не остановят");
+    ui.checkbox(&mut row.gone, "пока исчезнет");
+    if row.timeout > 0 {
+        ui.checkbox(&mut row.stop_on_timeout, "по времени стоп");
+    }
 }
 
 fn color_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {

@@ -1,6 +1,6 @@
 //! Строка редактора: удобное для окна представление шага макроса.
 
-use crate::model::{ColorWait, IfColor, Macro, Ms, Step, WhileColor};
+use crate::model::{ColorWait, FindImage, IfColor, ImageSpec, Macro, Ms, Step, WhileColor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -14,11 +14,23 @@ pub enum Kind {
     WaitColor,
     IfColor,
     WhileColor,
+    FindImage,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 10] =
-        [Kind::Key, Kind::Text, Kind::Click, Kind::Move, Kind::MoveTo, Kind::Scroll, Kind::Wait, Kind::WaitColor, Kind::IfColor, Kind::WhileColor];
+    pub const ALL: [Kind; 11] = [
+        Kind::Key,
+        Kind::Text,
+        Kind::Click,
+        Kind::Move,
+        Kind::MoveTo,
+        Kind::Scroll,
+        Kind::Wait,
+        Kind::WaitColor,
+        Kind::IfColor,
+        Kind::WhileColor,
+        Kind::FindImage,
+    ];
     pub fn label(self) -> &'static str {
         match self {
             Kind::Key => "Клавиша",
@@ -31,6 +43,7 @@ impl Kind {
             Kind::WaitColor => "Ждать цвет",
             Kind::IfColor => "Если цвет",
             Kind::WhileColor => "Пока цвет",
+            Kind::FindImage => "Найти картинку",
         }
     }
 }
@@ -68,6 +81,14 @@ pub struct Row {
     pub absent: bool,
     /// «Пока цвет»: не больше стольких проходов (0 без ограничения).
     pub max: u32,
+    /// «Найти картинку»: образец.
+    pub image: Option<ImageSpec>,
+    /// «Найти картинку»: кнопка клика по найденному (пусто: не кликать). Сдвиг точки клика от центра лежит в `x`, `y`.
+    pub click: String,
+    /// «Найти картинку»: область поиска (x, y, ширина, высота); в окне не меняется, но сохраняется.
+    pub region: Option<[i32; 4]>,
+    /// «Найти картинку»: сторона квадрата для кнопки «Взять образец».
+    pub size: u32,
 }
 
 impl Row {
@@ -93,6 +114,10 @@ impl Row {
             otherwise: 0,
             absent: false,
             max: 0,
+            image: None,
+            click: "left".into(),
+            region: None,
+            size: 32,
         }
     }
 
@@ -146,6 +171,19 @@ impl Row {
                 r.otherwise = c.otherwise;
                 r.absent = c.absent;
             }
+            crate::model::Action::FindImage(c) => {
+                r.kind = Kind::FindImage;
+                r.tol = c.tol.unwrap_or(16);
+                r.timeout = c.timeout.unwrap_or(0);
+                r.gone = c.gone;
+                r.stop_on_timeout = c.stop;
+                r.click = c.click.unwrap_or_default();
+                let [dx, dy] = c.offset.unwrap_or([0, 0]);
+                r.x = dx;
+                r.y = dy;
+                r.region = c.region;
+                r.image = Some(c.image);
+            }
             crate::model::Action::WhileColor(c) => {
                 r.kind = Kind::WhileColor;
                 r.x = c.x;
@@ -189,6 +227,18 @@ impl Row {
                     then: self.then,
                     otherwise: self.otherwise,
                     absent: self.absent,
+                })
+            }
+            Kind::FindImage => {
+                s.find_image = self.image.clone().map(|image| FindImage {
+                    image,
+                    tol: (self.tol != 16).then_some(self.tol),
+                    timeout: (self.timeout > 0).then_some(self.timeout),
+                    gone: self.gone,
+                    stop: self.stop_on_timeout,
+                    click: Some(self.click.clone()).filter(|c| !c.is_empty()),
+                    offset: (self.x != 0 || self.y != 0).then_some([self.x, self.y]),
+                    region: self.region,
                 })
             }
             Kind::WhileColor => {
@@ -317,6 +367,22 @@ mod tests {
         assert_eq!(depths(&rows), vec![0, 1, 2, 2, 1, 0]);
         let r = rows_from_macro(&macro_from_rows("t", 1, "", &rows)).unwrap();
         assert_eq!(r, rows);
+    }
+
+    #[test]
+    fn image_row_roundtrip() {
+        let mut r = Row::new(Kind::FindImage);
+        r.image = Some(ImageSpec { w: 4, h: 4, data: crate::image::encode(&[9u8; 48]) });
+        r.timeout = 30;
+        r.stop_on_timeout = true;
+        r.click = "right".into();
+        r.x = 3;
+        r.y = -2;
+        r.region = Some([10, 20, 300, 200]);
+        let back = Row::from_step(&r.to_step()).unwrap();
+        assert_eq!(back, r);
+        let s = serde_json::to_string(&Row::new(Kind::Key).to_step()).unwrap();
+        assert!(!s.contains("find_image"));
     }
 
     #[test]

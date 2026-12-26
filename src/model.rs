@@ -67,6 +67,43 @@ pub struct ColorWait {
     pub stop: bool,
 }
 
+/// Образец картинки: сырые RGB-байты в base64 (размер `w` на `h`).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ImageSpec {
+    pub w: usize,
+    pub h: usize,
+    pub data: String,
+}
+
+/// Найти картинку на экране: ждёт, пока образец появится (или, с `gone`, пропадёт); при появлении может навести мышь и кликнуть.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct FindImage {
+    pub image: ImageSpec,
+    /// Допуск на каждый канал, по умолчанию 16.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tol: Option<u8>,
+    /// Сколько секунд ждать, без значения ждёт, пока не остановят.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout: Option<u64>,
+    /// Ждать, пока картинка исчезнет.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub gone: bool,
+    /// Если время вышло, остановить макрос (иначе идти дальше).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub stop: bool,
+    /// Кнопка мыши для клика по центру найденного (left, right, middle). Без значения мышь не трогается.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub click: Option<String>,
+    /// Сдвиг точки клика от центра образца.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<[i32; 2]>,
+    /// Где искать: x, y, ширина, высота. Без значения весь основной экран.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub region: Option<[i32; 4]>,
+}
+
 /// Условие по цвету пикселя: «если цвет есть, выполнить следующие `then` шагов, иначе следующие `else` шагов».
 /// Шаги ветвей идут в списке сразу после этого шага: сначала `then` штук, затем `else` штук.
 /// Условия можно вкладывать: счёт шагов включает и тела вложенных условий.
@@ -176,6 +213,9 @@ pub struct Step {
     /// Цикл по цвету пикселя (тело идёт следующими шагами).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub while_color: Option<WhileColor>,
+    /// Поиск картинки на экране.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub find_image: Option<FindImage>,
     /// Сколько держать клавишу или кнопку, по умолчанию 50 мс.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hold: Option<Ms>,
@@ -199,6 +239,7 @@ pub enum Action {
     WaitColor(ColorWait),
     IfColor(IfColor),
     WhileColor(WhileColor),
+    FindImage(FindImage),
 }
 
 impl Step {
@@ -234,9 +275,12 @@ impl Step {
         if let Some(c) = &self.while_color {
             found.push(Action::WhileColor(c.clone()));
         }
+        if let Some(c) = &self.find_image {
+            found.push(Action::FindImage(c.clone()));
+        }
         match found.len() {
             1 => Ok(found.remove(0)),
-            0 => Err("в шаге нет действия (key, type, click, move, move_to, scroll, wait, wait_color, if_color или while_color)".into()),
+            0 => Err("в шаге нет действия (key, type, click, move, move_to, scroll, wait, wait_color, if_color, while_color или find_image)".into()),
             _ => Err("в шаге больше одного действия, разделите на два шага".into()),
         }
     }
@@ -302,6 +346,18 @@ impl Macro {
                     }
                     if s.times.is_some() {
                         return Err(format!("шаг {n}: у условия нет повторов (times)"));
+                    }
+                }
+                Action::FindImage(c) => {
+                    crate::image::from_parts(c.image.w, c.image.h, &c.image.data).map_err(|e| format!("шаг {n}: {e}"))?;
+                    if let Some(b) = &c.click {
+                        crate::keys::parse_button(b).map_err(|e| format!("шаг {n}: {e}"))?;
+                    }
+                    if c.region.is_some_and(|r| r[2] <= 0 || r[3] <= 0) {
+                        return Err(format!("шаг {n}: у области поиска ширина и высота должны быть больше нуля"));
+                    }
+                    if s.times.is_some() {
+                        return Err(format!("шаг {n}: у поиска картинки нет повторов (times)"));
                     }
                 }
                 Action::WhileColor(c) => {

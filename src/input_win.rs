@@ -51,6 +51,62 @@ pub fn pixel_at(x: i32, y: i32) -> Option<(u8, u8, u8)> {
     }
 }
 
+/// Снимок области экрана. Игры в «настоящем» полноэкранном режиме через GDI часто дают чёрный кадр: нужен режим «в окне без рамки».
+pub fn grab_screen(x: i32, y: i32, w: i32, h: i32) -> Option<crate::image::Image> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
+        BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, SRCCOPY,
+    };
+    if !(1..=16384).contains(&w) || !(1..=16384).contains(&h) {
+        return None;
+    }
+    unsafe {
+        let screen = GetDC(std::ptr::null_mut());
+        if screen.is_null() {
+            return None;
+        }
+        let mem = CreateCompatibleDC(screen);
+        let bmp = CreateCompatibleBitmap(screen, w, h);
+        let mut out = None;
+        if !mem.is_null() && !bmp.is_null() {
+            let old = SelectObject(mem, bmp as _);
+            let copied = BitBlt(mem, 0, 0, w, h, screen, x, y, SRCCOPY | CAPTUREBLT);
+            let mut info: BITMAPINFO = std::mem::zeroed();
+            info.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+            info.bmiHeader.biWidth = w;
+            info.bmiHeader.biHeight = -h; // строки сверху вниз
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 32;
+            info.bmiHeader.biCompression = BI_RGB;
+            let mut buf = vec![0u8; w as usize * h as usize * 4];
+            let lines = GetDIBits(mem, bmp, 0, h as u32, buf.as_mut_ptr() as *mut _, &mut info, DIB_RGB_COLORS);
+            SelectObject(mem, old);
+            if copied != 0 && lines != 0 {
+                let rgb: Vec<u8> = buf.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0]]).collect();
+                out = crate::image::Image::new(w as usize, h as usize, rgb).ok();
+            }
+        }
+        if !bmp.is_null() {
+            DeleteObject(bmp as _);
+        }
+        if !mem.is_null() {
+            DeleteDC(mem);
+        }
+        ReleaseDC(std::ptr::null_mut(), screen);
+        out
+    }
+}
+
+/// Квадрат `size` на `size` пикселей вокруг курсора: образец для шага «Найти картинку».
+pub fn grab_around_cursor(size: i32) -> Option<crate::image::Image> {
+    let mut p = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
+    if unsafe { GetCursorPos(&mut p) } == 0 {
+        return None;
+    }
+    let size = size.clamp(crate::image::MIN_SIDE as i32, crate::image::MAX_SIDE as i32);
+    grab_screen(p.x - size / 2, p.y - size / 2, size, size)
+}
+
 /// Позиция курсора и цвет под ним (`RRGGBB`): для кнопки «Взять точку» в шаге «Ждать цвет».
 pub fn cursor_pixel() -> Option<(i32, i32, String)> {
     let mut p = windows_sys::Win32::Foundation::POINT { x: 0, y: 0 };
@@ -145,6 +201,21 @@ impl Input for WinInput {
 
     fn pixel(&mut self, x: i32, y: i32) -> Option<(u8, u8, u8)> {
         pixel_at(x, y)
+    }
+
+    fn grab(&mut self, x: i32, y: i32, w: i32, h: i32) -> Option<crate::image::Image> {
+        grab_screen(x, y, w, h)
+    }
+
+    fn screen_rect(&mut self) -> Option<[i32; 4]> {
+        unsafe {
+            Some([
+                GetSystemMetrics(SM_XVIRTUALSCREEN),
+                GetSystemMetrics(SM_YVIRTUALSCREEN),
+                GetSystemMetrics(SM_CXVIRTUALSCREEN),
+                GetSystemMetrics(SM_CYVIRTUALSCREEN),
+            ])
+        }
     }
 
     fn active(&mut self) -> bool {
