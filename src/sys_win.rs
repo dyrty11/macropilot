@@ -1,5 +1,6 @@
 //! Системные мелочи Windows: автозапуск, права администратора.
 
+use crate::i18n::tr;
 use std::path::Path;
 use windows_sys::Win32::Foundation::CloseHandle;
 use windows_sys::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
@@ -33,7 +34,7 @@ pub fn autostart_enabled() -> bool {
 
 /// Включает или выключает запуск вместе с Windows (запись в разделе текущего пользователя, права не нужны).
 pub fn set_autostart(on: bool, exe: &Path) -> Result<(), String> {
-    let key = open_run_key(KEY_WRITE).ok_or("не открыть раздел автозапуска в реестре")?;
+    let key = open_run_key(KEY_WRITE).ok_or(tr("не открыть раздел автозапуска в реестре", "cannot open the autostart registry key"))?;
     let rc = if on {
         let cmd = wide(&format!("\"{}\" --minimized", exe.display()));
         unsafe { RegSetValueExW(key, wide(VALUE).as_ptr(), 0, REG_SZ, cmd.as_ptr() as *const u8, (cmd.len() * 2) as u32) }
@@ -50,7 +51,7 @@ pub fn set_autostart(on: bool, exe: &Path) -> Result<(), String> {
     if rc == 0 {
         Ok(())
     } else {
-        Err(format!("реестр вернул ошибку {rc}"))
+        Err(crate::trf!("реестр вернул ошибку {rc}", "the registry returned error {rc}"))
     }
 }
 

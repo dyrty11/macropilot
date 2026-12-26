@@ -1,4 +1,5 @@
 //! Имена клавиш и кнопок мыши.
+use crate::i18n::tr;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Key {
@@ -61,7 +62,7 @@ const NAMED: &[(&str, Key)] = &[
 pub fn parse_key(name: &str) -> Result<Key, String> {
     let n = name.trim().to_lowercase();
     if n.is_empty() {
-        return Err("пустое имя клавиши".into());
+        return Err(tr("пустое имя клавиши", "empty key name").into());
     }
     let n = match n.as_str() {
         "escape" => "esc",
@@ -96,14 +97,14 @@ pub fn parse_key(name: &str) -> Result<Key, String> {
             }
         }
     }
-    Err(format!("неизвестная клавиша «{name}» (список: macropilot keys)"))
+    Err(crate::trf!("неизвестная клавиша «{name}» (список: macropilot keys)", "unknown key “{name}” (list: macropilot keys)"))
 }
 
 /// Сочетание через плюс: `ctrl+shift+c`. Одна клавиша тоже подходит.
 pub fn parse_combo(name: &str) -> Result<Vec<Key>, String> {
     let parts: Vec<&str> = name.split('+').collect();
     if parts.iter().any(|p| p.trim().is_empty()) {
-        return Err(format!("пустая клавиша в сочетании «{name}»"));
+        return Err(crate::trf!("пустая клавиша в сочетании «{name}»", "empty key in the combination “{name}”"));
     }
     parts.iter().map(|p| parse_key(p)).collect()
 }
@@ -117,7 +118,7 @@ pub fn parse_button(name: &str) -> Result<Button, String> {
         "left" | "l" | "лкм" => Ok(Button::Left),
         "right" | "r" | "пкм" => Ok(Button::Right),
         "middle" | "m" | "скм" => Ok(Button::Middle),
-        _ => Err(format!("неизвестная кнопка мыши «{name}» (left, right, middle)")),
+        _ => Err(crate::trf!("неизвестная кнопка мыши «{name}» (left, right, middle)", "unknown mouse button “{name}” (left, right, middle)")),
     }
 }
 

@@ -17,6 +17,7 @@
 //! Время в миллисекундах: число или диапазон `[от, до]` (значение выбирается случайно каждый раз).
 //! `repeat`: сколько раз пройти все шаги, `0` значит без конца.
 
+use crate::i18n::tr;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq)]
@@ -169,7 +170,7 @@ fn is_false(b: &bool) -> bool {
 pub fn parse_rgb(text: &str) -> Result<(u8, u8, u8), String> {
     let t = text.trim().trim_start_matches('#');
     if t.len() != 6 || !t.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err(format!("цвет «{text}» должен быть вида RRGGBB, например ff8800"));
+        return Err(crate::trf!("цвет «{text}» должен быть вида RRGGBB, например ff8800", "color “{text}” must look like RRGGBB, e.g. ff8800"));
     }
     let v = u32::from_str_radix(t, 16).map_err(|e| e.to_string())?;
     Ok(((v >> 16) as u8, (v >> 8) as u8, v as u8))
@@ -280,8 +281,12 @@ impl Step {
         }
         match found.len() {
             1 => Ok(found.remove(0)),
-            0 => Err("в шаге нет действия (key, type, click, move, move_to, scroll, wait, wait_color, if_color, while_color или find_image)".into()),
-            _ => Err("в шаге больше одного действия, разделите на два шага".into()),
+            0 => Err(tr(
+                "в шаге нет действия (key, type, click, move, move_to, scroll, wait, wait_color, if_color, while_color или find_image)",
+                "the step has no action (key, type, click, move, move_to, scroll, wait, wait_color, if_color, while_color or find_image)",
+            )
+            .into()),
+            _ => Err(tr("в шаге больше одного действия, разделите на два шага", "the step has more than one action, split it into two steps").into()),
         }
     }
 }
@@ -301,7 +306,7 @@ pub struct Macro {
 
 impl Macro {
     pub fn from_json(text: &str) -> Result<Macro, String> {
-        let m: Macro = serde_json::from_str(text).map_err(|e| format!("ошибка в JSON: {e}"))?;
+        let m: Macro = serde_json::from_str(text).map_err(|e| crate::trf!("ошибка в JSON: {e}", "JSON error: {e}"))?;
         m.validate()?;
         Ok(m)
     }
@@ -309,70 +314,88 @@ impl Macro {
     /// Проверяет шаги заранее, чтобы ошибка нашлась до запуска, а не посреди работы.
     pub fn validate(&self) -> Result<(), String> {
         if self.steps.is_empty() {
-            return Err("в макросе нет шагов".into());
+            return Err(tr("в макросе нет шагов", "the macro has no steps").into());
         }
         let hotkey = match self.hotkey.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
-            Some(h) => Some(crate::keys::parse_key(h).map_err(|e| format!("клавиша запуска: {e}"))?),
+            Some(h) => Some(crate::keys::parse_key(h).map_err(|e| crate::trf!("клавиша запуска: {e}", "start key: {e}"))?),
             None => None,
         };
         let mut open: Vec<usize> = Vec::new(); // концы открытых блоков
         for (i, s) in self.steps.iter().enumerate() {
             let n = i + 1;
-            match s.action().map_err(|e| format!("шаг {n}: {e}"))? {
+            match s.action().map_err(|e| crate::trf!("шаг {n}: {e}", "step {n}: {e}"))? {
                 Action::Key(k) => {
-                    let keys = crate::keys::parse_combo(&k).map_err(|e| format!("шаг {n}: {e}"))?;
+                    let keys = crate::keys::parse_combo(&k).map_err(|e| crate::trf!("шаг {n}: {e}", "step {n}: {e}"))?;
                     if hotkey.is_some_and(|h| keys.contains(&h)) {
-                        return Err(format!("шаг {n}: клавиша «{k}» уже запускает макрос, он сам себя остановит"));
+                        return Err(crate::trf!(
+                            "шаг {n}: клавиша «{k}» уже запускает макрос, он сам себя остановит",
+                            "step {n}: key “{k}” already starts the macro, it would stop itself"
+                        ));
                     }
                 }
                 Action::Type(t) => {
                     if t.is_empty() {
-                        return Err(format!("шаг {n}: пустой текст"));
+                        return Err(crate::trf!("шаг {n}: пустой текст", "step {n}: empty text"));
                     }
                 }
                 Action::Click(b) => {
-                    crate::keys::parse_button(&b).map_err(|e| format!("шаг {n}: {e}"))?;
+                    crate::keys::parse_button(&b).map_err(|e| crate::trf!("шаг {n}: {e}", "step {n}: {e}"))?;
                 }
                 Action::WaitColor(w) => {
-                    parse_rgb(&w.color).map_err(|e| format!("шаг {n}: {e}"))?;
+                    parse_rgb(&w.color).map_err(|e| crate::trf!("шаг {n}: {e}", "step {n}: {e}"))?;
                 }
                 Action::IfColor(c) => {
-                    parse_rgb(&c.color).map_err(|e| format!("шаг {n}: {e}"))?;
+                    parse_rgb(&c.color).map_err(|e| crate::trf!("шаг {n}: {e}", "step {n}: {e}"))?;
                     if c.then == 0 {
-                        return Err(format!("шаг {n}: в условии должен быть хотя бы один шаг «то»"));
+                        return Err(crate::trf!(
+                            "шаг {n}: в условии должен быть хотя бы один шаг «то»",
+                            "step {n}: the condition needs at least one “then” step"
+                        ));
                     }
                     if i + 1 + c.then + c.otherwise > self.steps.len() {
-                        return Err(format!("шаг {n}: после условия нет столько шагов ({} + {})", c.then, c.otherwise));
+                        return Err(crate::trf!(
+                            "шаг {n}: после условия нет столько шагов ({} + {})",
+                            "step {n}: there are not that many steps after the condition ({} + {})",
+                            c.then,
+                            c.otherwise
+                        ));
                     }
                     if s.times.is_some() {
-                        return Err(format!("шаг {n}: у условия нет повторов (times)"));
+                        return Err(crate::trf!("шаг {n}: у условия нет повторов (times)", "step {n}: the condition has no repeats (times)"));
                     }
                 }
                 Action::FindImage(c) => {
-                    crate::image::from_parts(c.image.w, c.image.h, &c.image.data).map_err(|e| format!("шаг {n}: {e}"))?;
+                    crate::image::from_parts(c.image.w, c.image.h, &c.image.data).map_err(|e| crate::trf!("шаг {n}: {e}", "step {n}: {e}"))?;
                     if let Some(b) = &c.click {
-                        crate::keys::parse_button(b).map_err(|e| format!("шаг {n}: {e}"))?;
+                        crate::keys::parse_button(b).map_err(|e| crate::trf!("шаг {n}: {e}", "step {n}: {e}"))?;
                     }
                     if c.region.is_some_and(|r| r[2] <= 0 || r[3] <= 0) {
-                        return Err(format!("шаг {n}: у области поиска ширина и высота должны быть больше нуля"));
+                        return Err(crate::trf!(
+                            "шаг {n}: у области поиска ширина и высота должны быть больше нуля",
+                            "step {n}: the search region width and height must be above zero"
+                        ));
                     }
                     if s.times.is_some() {
-                        return Err(format!("шаг {n}: у поиска картинки нет повторов (times)"));
+                        return Err(crate::trf!("шаг {n}: у поиска картинки нет повторов (times)", "step {n}: the image search has no repeats (times)"));
                     }
                 }
                 Action::WhileColor(c) => {
-                    parse_rgb(&c.color).map_err(|e| format!("шаг {n}: {e}"))?;
+                    parse_rgb(&c.color).map_err(|e| crate::trf!("шаг {n}: {e}", "step {n}: {e}"))?;
                     if c.body == 0 {
-                        return Err(format!("шаг {n}: в цикле должен быть хотя бы один шаг"));
+                        return Err(crate::trf!("шаг {n}: в цикле должен быть хотя бы один шаг", "step {n}: the loop needs at least one step"));
                     }
                     if i + 1 + c.body > self.steps.len() {
-                        return Err(format!("шаг {n}: после цикла нет столько шагов ({})", c.body));
+                        return Err(crate::trf!(
+                            "шаг {n}: после цикла нет столько шагов ({})",
+                            "step {n}: there are not that many steps after the loop ({})",
+                            c.body
+                        ));
                     }
                     if c.max == Some(0) {
-                        return Err(format!("шаг {n}: max должно быть больше нуля"));
+                        return Err(crate::trf!("шаг {n}: max должно быть больше нуля", "step {n}: max must be above zero"));
                     }
                     if s.times.is_some() {
-                        return Err(format!("шаг {n}: у цикла нет повторов (times)"));
+                        return Err(crate::trf!("шаг {n}: у цикла нет повторов (times)", "step {n}: the loop has no repeats (times)"));
                     }
                 }
                 _ => {}
@@ -383,12 +406,12 @@ impl Macro {
                     open.pop();
                 }
                 if open.last().is_some_and(|e| end > *e) {
-                    return Err(format!("шаг {n}: блок выходит за границы внешнего блока"));
+                    return Err(crate::trf!("шаг {n}: блок выходит за границы внешнего блока", "step {n}: the block goes beyond its outer block"));
                 }
                 open.push(end);
             }
             if s.times == Some(0) {
-                return Err(format!("шаг {n}: times должно быть больше нуля"));
+                return Err(crate::trf!("шаг {n}: times должно быть больше нуля", "step {n}: times must be above zero"));
             }
         }
         Ok(())

@@ -38,25 +38,25 @@ pub fn list(dir: &Path) -> Vec<String> {
 
 pub fn load(dir: &Path, name: &str) -> Result<Macro, String> {
     let path = dir.join(format!("{}.json", safe_name(name)));
-    let text = std::fs::read_to_string(&path).map_err(|e| format!("не открыть {}: {e}", path.display()))?;
+    let text = std::fs::read_to_string(&path).map_err(|e| crate::trf!("не открыть {}: {e}", "cannot open {}: {e}", path.display()))?;
     Macro::from_json(&text)
 }
 
 pub fn save(dir: &Path, name: &str, m: &Macro) -> Result<String, String> {
-    std::fs::create_dir_all(dir).map_err(|e| format!("не создать папку {}: {e}", dir.display()))?;
+    std::fs::create_dir_all(dir).map_err(|e| crate::trf!("не создать папку {}: {e}", "cannot create folder {}: {e}", dir.display()))?;
     let safe = safe_name(name);
     let text = serde_json::to_string_pretty(m).map_err(|e| e.to_string())?;
     let path = dir.join(format!("{safe}.json"));
     // Сначала во временный файл, потом переименование: оборванная запись не испортит старый макрос.
     let tmp = dir.join(format!("{safe}.json.tmp"));
-    std::fs::write(&tmp, text).map_err(|e| format!("не записать {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|e| format!("не сохранить {}: {e}", path.display()))?;
+    std::fs::write(&tmp, text).map_err(|e| crate::trf!("не записать {}: {e}", "cannot write {}: {e}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).map_err(|e| crate::trf!("не сохранить {}: {e}", "cannot save {}: {e}", path.display()))?;
     Ok(safe)
 }
 
 pub fn delete(dir: &Path, name: &str) -> Result<(), String> {
     let path = dir.join(format!("{}.json", safe_name(name)));
-    std::fs::remove_file(&path).map_err(|e| format!("не удалить {}: {e}", path.display()))
+    std::fs::remove_file(&path).map_err(|e| crate::trf!("не удалить {}: {e}", "cannot delete {}: {e}", path.display()))
 }
 
 #[cfg(test)]

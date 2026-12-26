@@ -26,6 +26,8 @@
 - Шаг `while_color` (`model::WhileColor`: x, y, color, tol, `body`, `absent`, `max`): цикл «пока», тело идёт следующими `body` шагами. В `runner::run_progress` стек `loops` (конец тела, начало, проходов): в конце тела прыжок на проверку условия с паузой 20 мс; `max` ограничивает проходы. `Macro::validate` проверяет, что вложенный блок лежит внутри внешнего (`block_end`). Версия 0.11.0.
 - Шаг `if_color` (`model::IfColor`: x, y, color, tol, `then`, `else`, `absent`): плоские блоки, шаги ветки идут сразу за условием (`then` штук, затем `else` штук), вложение через счёт шагов (в счёт входят тела вложенных условий). Выполнение в `runner::run_progress` (`check_color`, список `jumps` пропускает «иначе» после выполненного «то»); валидация в `Macro::validate`; в окне глубина строк `editor::depths` (отступ 28 px). Версия 0.10.0.
 
+- Английский интерфейс (0.13.0): `src/i18n.rs` (`tr(ru, en)`, макрос `trf!` для `format!`, `resolve("auto"|"ru"|"en")`, язык системы через GetUserDefaultUILanguage); настройка `language` в `settings.json`, выбор в «Программа». Новые подписи окна, ошибки в `model`/`keys`/`update`/`store` писать сразу парой `tr("ru", "en")`. Консоль (`src/main.rs`) не переведена. В тестах язык русский по умолчанию.
+
 ## Проверка без Windows (песочница Claude)
 - Логика: `cargo test --lib --no-default-features`.
 - Перед коммитом: `cargo fmt` (rustfmt.toml, ширина 160) и `cargo clippy --features typecheck --all-targets -- -D warnings`.
@@ -43,5 +45,5 @@
 
 ## Не сделано
 - Проверка на настоящей Windows (владелец проверяет сам; трей, автозапуск и запись видны только там).
-- Условия не по цвету (только `if_color`), английский интерфейс программы (у установщика он есть), подпись exe.
+- Условия не по цвету (только `if_color`), перевод консоли `macropilot` на английский, подпись exe.
 - Страница MacroPilot на сайте dyrty11.github.io.

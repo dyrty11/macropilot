@@ -4,6 +4,7 @@
 //! запущенные exe переименовываются в `.old`, а на их место кладутся новые. Переименовать
 //! работающий exe Windows разрешает, поэтому программа обновляет сама себя и просит перезапуск.
 
+use crate::i18n::tr;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -55,16 +56,24 @@ struct ApiRelease {
 }
 
 pub fn parse_release(json: &str) -> Result<Release, String> {
-    let r: ApiRelease = serde_json::from_str(json).map_err(|e| format!("не разобрать ответ GitHub: {e}"))?;
+    let r: ApiRelease = serde_json::from_str(json).map_err(|e| crate::trf!("не разобрать ответ GitHub: {e}", "cannot parse the GitHub response: {e}"))?;
     if parse_version(&r.tag_name).is_none() {
-        return Err(format!("странный номер версии «{}»", r.tag_name));
+        return Err(crate::trf!("странный номер версии «{}»", "odd version number “{}”", r.tag_name));
     }
-    let zip = r.assets.iter().find(|a| a.name.ends_with("-windows.zip")).ok_or("в релизе нет архива для Windows")?;
+    let zip = r.assets.iter().find(|a| a.name.ends_with("-windows.zip")).ok_or(tr("в релизе нет архива для Windows", "the release has no Windows archive"))?;
     let sha_name = format!("{}.sha256", zip.name);
-    let sha = r.assets.iter().find(|a| a.name == sha_name).ok_or("в релизе нет контрольной суммы, обновите вручную")?;
+    let sha = r
+        .assets
+        .iter()
+        .find(|a| a.name == sha_name)
+        .ok_or(tr("в релизе нет контрольной суммы, обновите вручную", "the release has no checksum, update manually"))?;
     for a in [zip, sha] {
         if !a.browser_download_url.starts_with(DOWNLOAD_PREFIX) {
-            return Err("адрес загрузки не с официальной страницы релизов, обновление отменено".into());
+            return Err(tr(
+                "адрес загрузки не с официальной страницы релизов, обновление отменено",
+                "the download address is not from the official releases page, update cancelled",
+            )
+            .into());
         }
     }
     Ok(Release {
@@ -84,9 +93,12 @@ fn agent() -> ureq::Agent {
 }
 
 fn fetch(url: &str, limit: u64) -> Result<Vec<u8>, String> {
-    let mut resp =
-        agent().get(url).header("Accept", "application/vnd.github+json, application/octet-stream").call().map_err(|e| format!("нет связи с GitHub: {e}"))?;
-    resp.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| format!("не скачать: {e}"))
+    let mut resp = agent()
+        .get(url)
+        .header("Accept", "application/vnd.github+json, application/octet-stream")
+        .call()
+        .map_err(|e| crate::trf!("нет связи с GitHub: {e}", "cannot reach GitHub: {e}"))?;
+    resp.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| crate::trf!("не скачать: {e}", "cannot download: {e}"))
 }
 
 /// Спрашивает GitHub про последний релиз. `Ok(None)`, если установлена последняя версия.
@@ -99,37 +111,37 @@ pub fn check() -> Result<Option<Release>, String> {
 pub fn verify_sha256(data: &[u8], sha_file: &str) -> Result<(), String> {
     let expected = sha_file.split_whitespace().next().unwrap_or("").to_lowercase();
     if expected.len() != 64 || !expected.chars().all(|c| c.is_ascii_hexdigit()) {
-        return Err("файл контрольной суммы повреждён".into());
+        return Err(tr("файл контрольной суммы повреждён", "the checksum file is damaged").into());
     }
     let actual: String = Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect();
     if actual == expected {
         Ok(())
     } else {
-        Err("контрольная сумма не совпала, обновление отменено".into())
+        Err(tr("контрольная сумма не совпала, обновление отменено", "checksum mismatch, update cancelled").into())
     }
 }
 
 /// Достаёт из zip только наши exe (по имени файла, папки внутри архива игнорируются).
 pub fn extract(zip_bytes: &[u8]) -> Result<HashMap<String, Vec<u8>>, String> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(zip_bytes)).map_err(|e| format!("архив повреждён: {e}"))?;
+    let mut archive = zip::ZipArchive::new(Cursor::new(zip_bytes)).map_err(|e| crate::trf!("архив повреждён: {e}", "the archive is damaged: {e}"))?;
     let mut out = HashMap::new();
     for i in 0..archive.len() {
-        let file = archive.by_index(i).map_err(|e| format!("архив повреждён: {e}"))?;
+        let file = archive.by_index(i).map_err(|e| crate::trf!("архив повреждён: {e}", "the archive is damaged: {e}"))?;
         let full = file.name().map(|n| n.into_owned()).unwrap_or_default();
         let base = full.rsplit(['/', '\\']).next().unwrap_or("").to_string();
         if !FILES.contains(&base.as_str()) {
             continue;
         }
         let mut buf = Vec::new();
-        file.take(MAX_EXE + 1).read_to_end(&mut buf).map_err(|e| format!("не распаковать {base}: {e}"))?;
+        file.take(MAX_EXE + 1).read_to_end(&mut buf).map_err(|e| crate::trf!("не распаковать {base}: {e}", "cannot unpack {base}: {e}"))?;
         if buf.len() as u64 > MAX_EXE {
-            return Err(format!("{base} слишком большой"));
+            return Err(crate::trf!("{base} слишком большой", "{base} is too large"));
         }
         out.insert(base, buf);
     }
     for f in FILES {
         if !out.contains_key(f) {
-            return Err(format!("в архиве нет {f}"));
+            return Err(crate::trf!("в архиве нет {f}", "{f} is not in the archive"));
         }
     }
     Ok(out)
@@ -147,12 +159,12 @@ pub fn apply(dir: &Path, files: &HashMap<String, Vec<u8>>) -> Result<Vec<String>
         let new = dir.join(format!("{name}.new"));
         let old = dir.join(format!("{name}.old"));
         let step = (|| -> Result<(), String> {
-            std::fs::write(&new, bytes).map_err(|e| format!("не записать {name}: {e}"))?;
+            std::fs::write(&new, bytes).map_err(|e| crate::trf!("не записать {name}: {e}", "cannot write {name}: {e}"))?;
             let _ = std::fs::remove_file(&old);
-            std::fs::rename(&target, &old).map_err(|e| format!("не переименовать {name}: {e}"))?;
+            std::fs::rename(&target, &old).map_err(|e| crate::trf!("не переименовать {name}: {e}", "cannot rename {name}: {e}"))?;
             if let Err(e) = std::fs::rename(&new, &target) {
                 let _ = std::fs::rename(&old, &target);
-                return Err(format!("не поставить новый {name}: {e}"));
+                return Err(crate::trf!("не поставить новый {name}: {e}", "cannot put the new {name} in place: {e}"));
             }
             Ok(())
         })();
@@ -170,7 +182,7 @@ pub fn apply(dir: &Path, files: &HashMap<String, Vec<u8>>) -> Result<Vec<String>
         done.push(name.to_string());
     }
     if done.is_empty() {
-        return Err("в папке программы не нашлось exe для обновления".into());
+        return Err(tr("в папке программы не нашлось exe для обновления", "no exe to update in the program folder").into());
     }
     Ok(done)
 }
@@ -196,9 +208,9 @@ pub fn install_dir() -> Option<std::path::PathBuf> {
 
 /// Скачивает, проверяет и ставит обновление в папку запущенной программы.
 pub fn install(rel: &Release) -> Result<Vec<String>, String> {
-    let dir = install_dir().ok_or("не определить папку программы")?;
+    let dir = install_dir().ok_or(tr("не определить папку программы", "cannot determine the program folder"))?;
     if !rel.zip_url.starts_with(DOWNLOAD_PREFIX) || !rel.sha_url.starts_with(DOWNLOAD_PREFIX) {
-        return Err("адрес загрузки не с официальной страницы релизов".into());
+        return Err(tr("адрес загрузки не с официальной страницы релизов", "the download address is not from the official releases page").into());
     }
     let zip = fetch(&rel.zip_url, MAX_ZIP)?;
     let sha = fetch(&rel.sha_url, 4096)?;

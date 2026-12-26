@@ -25,6 +25,8 @@ pub struct Settings {
     pub to_tray: bool,
     /// Запись добавляет движение мыши и колесо.
     pub record_mouse: bool,
+    /// Язык окна: «auto» (по системе), «ru» или «en».
+    pub language: String,
 }
 
 impl Default for Settings {
@@ -46,6 +48,7 @@ impl Default for Settings {
             click_hold: (20, 40),
             to_tray: false,
             record_mouse: false,
+            language: "auto".into(),
         }
     }
 }
@@ -64,12 +67,12 @@ pub fn load(path: &Path) -> Settings {
 
 pub fn save(path: &Path, s: &Settings) -> Result<(), String> {
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("не создать папку {}: {e}", dir.display()))?;
+        std::fs::create_dir_all(dir).map_err(|e| crate::trf!("не создать папку {}: {e}", "cannot create folder {}: {e}", dir.display()))?;
     }
     let text = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("не записать настройки: {e}"))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("не сохранить настройки: {e}"))
+    std::fs::write(&tmp, text).map_err(|e| crate::trf!("не записать настройки: {e}", "cannot write settings: {e}"))?;
+    std::fs::rename(&tmp, path).map_err(|e| crate::trf!("не сохранить настройки: {e}", "cannot save settings: {e}"))
 }
 
 #[cfg(test)]

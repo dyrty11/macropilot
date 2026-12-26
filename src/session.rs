@@ -2,6 +2,7 @@
 //! `Hub` держит запущенный макрос и сам реагирует на клавиши запуска, не завися от окна:
 //! так горячие клавиши работают, даже когда окно свёрнуто или спрятано в трей.
 
+use crate::i18n::tr;
 use crate::input_win::{record, spawn_stop_watcher, WinInput};
 use crate::model::Macro;
 use crate::record::Raw;
@@ -44,7 +45,7 @@ impl RunSession {
         self.handle.is_finished()
     }
     pub fn finish(self) -> Result<Report, String> {
-        self.handle.join().unwrap_or_else(|_| Err("поток макроса завершился с ошибкой".into()))
+        self.handle.join().unwrap_or_else(|_| Err(tr("поток макроса завершился с ошибкой", "the macro thread ended with an error").into()))
     }
 }
 

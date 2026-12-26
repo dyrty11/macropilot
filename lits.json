@@ -1,0 +1,689 @@
+{
+"Новый макрос": [
+"src/bin/macropilot-gui/app.rs:205",
+"src/bin/macropilot-gui/app.rs:1152"
+],
+"Готов. Старт и остановка: F9, аварийная остановка: F8.": [
+"src/bin/macropilot-gui/app.rs:224"
+],
+"Что нового: пример текста из журнала изменений.": [
+"src/bin/macropilot-gui/app.rs:239"
+],
+"Стоп-клавиша: {e}": [
+"src/bin/macropilot-gui/app.rs:360"
+],
+"Запуск...": [
+"src/bin/macropilot-gui/app.rs:444"
+],
+"Переключитесь на нужное окно: через 3 секунды возьму его название.": [
+"src/bin/macropilot-gui/app.rs:451"
+],
+"Образец снят: {w}x{h} пикселей.": [
+"src/bin/macropilot-gui/app.rs:466"
+],
+"Взята точка {x}, {y}.": [
+"src/bin/macropilot-gui/app.rs:474"
+],
+"клавиши и мышь": [
+"src/bin/macropilot-gui/app.rs:481"
+],
+"нужные клавиши": [
+"src/bin/macropilot-gui/app.rs:481"
+],
+"Идёт запись, делайте: {what}. {} останавливает запись.": [
+"src/bin/macropilot-gui/app.rs:482"
+],
+"{}: кругов {}, действий {}.": [
+"src/bin/macropilot-gui/app.rs:492"
+],
+"Остановлено": [
+"src/bin/macropilot-gui/app.rs:492"
+],
+"Готово": [
+"src/bin/macropilot-gui/app.rs:492"
+],
+"Записано шагов: {n}. Они добавлены в конец макроса.": [
+"src/bin/macropilot-gui/app.rs:508"
+],
+"Сохранено: {n}": [
+"src/bin/macropilot-gui/app.rs:522"
+],
+"Открыт макрос «{name}»": [
+"src/bin/macropilot-gui/app.rs:536"
+],
+"Удалён макрос «{name}»": [
+"src/bin/macropilot-gui/app.rs:547"
+],
+"Жмите клавишу...": [
+"src/bin/macropilot-gui/app.rs:573"
+],
+"Нажать клавишу": [
+"src/bin/macropilot-gui/app.rs:573"
+],
+"Нажмите кнопку, затем нужную клавишу на клавиатуре. Повторный клик отменяет.": [
+"src/bin/macropilot-gui/app.rs:576"
+],
+"w или ctrl+c": [
+"src/bin/macropilot-gui/app.rs:591"
+],
+"нет такой клавиши": [
+"src/bin/macropilot-gui/app.rs:596",
+"src/bin/macropilot-gui/app.rs:1098",
+"src/bin/macropilot-gui/app.rs:1171"
+],
+"держать": [
+"src/bin/macropilot-gui/app.rs:598",
+"src/bin/macropilot-gui/app.rs:619"
+],
+" мс": [
+"src/bin/macropilot-gui/app.rs:599",
+"src/bin/macropilot-gui/app.rs:604",
+"src/bin/macropilot-gui/app.rs:620",
+"src/bin/macropilot-gui/app.rs:634",
+"src/bin/macropilot-gui/app.rs:646",
+"src/bin/macropilot-gui/app.rs:1110",
+"src/bin/macropilot-gui/app.rs:1134",
+"src/bin/macropilot-gui/app.rs:1138"
+],
+"пауза между буквами": [
+"src/bin/macropilot-gui/app.rs:603"
+],
+"правая": [
+"src/bin/macropilot-gui/app.rs:610",
+"src/bin/macropilot-gui/app.rs:616",
+"src/bin/macropilot-gui/app.rs:1126"
+],
+"средняя": [
+"src/bin/macropilot-gui/app.rs:611",
+"src/bin/macropilot-gui/app.rs:617",
+"src/bin/macropilot-gui/app.rs:1126"
+],
+"левая": [
+"src/bin/macropilot-gui/app.rs:612",
+"src/bin/macropilot-gui/app.rs:615",
+"src/bin/macropilot-gui/app.rs:1126"
+],
+"щелчков (минус вниз)": [
+"src/bin/macropilot-gui/app.rs:629"
+],
+"от и до": [
+"src/bin/macropilot-gui/app.rs:633"
+],
+"раз": [
+"src/bin/macropilot-gui/app.rs:642"
+],
+"через": [
+"src/bin/macropilot-gui/app.rs:645"
+],
+"цвет": [
+"src/bin/macropilot-gui/app.rs:657"
+],
+"нужно RRGGBB": [
+"src/bin/macropilot-gui/app.rs:665"
+],
+"Взять точку": [
+"src/bin/macropilot-gui/app.rs:668"
+],
+"Через 3 секунды возьмёт координаты и цвет под курсором. Наведите мышь на нужное место.": [
+"src/bin/macropilot-gui/app.rs:668"
+],
+"допуск": [
+"src/bin/macropilot-gui/app.rs:679",
+"src/bin/macropilot-gui/app.rs:774"
+],
+"если цвета нет": [
+"src/bin/macropilot-gui/app.rs:685"
+],
+"то: шагов": [
+"src/bin/macropilot-gui/app.rs:686"
+],
+"иначе: шагов": [
+"src/bin/macropilot-gui/app.rs:688"
+],
+"Эти шаги идут сразу за шагами «то» и выполняются, если цвет не совпал. Условия можно вкладывать.": [
+"src/bin/macropilot-gui/app.rs:690"
+],
+"пока цвета нет": [
+"src/bin/macropilot-gui/app.rs:695"
+],
+"шагов в цикле": [
+"src/bin/macropilot-gui/app.rs:696"
+],
+"Столько следующих шагов повторяются, пока верно условие. Условие проверяется перед каждым проходом.": [
+"src/bin/macropilot-gui/app.rs:698"
+],
+"не больше раз": [
+"src/bin/macropilot-gui/app.rs:699"
+],
+"0: без ограничения (останавливает стоп-клавиша)": [
+"src/bin/macropilot-gui/app.rs:700"
+],
+"образец повреждён": [
+"src/bin/macropilot-gui/app.rs:715"
+],
+"Взять образец": [
+"src/bin/macropilot-gui/app.rs:729"
+],
+"Через 3 секунды снимет квадрат вокруг курсора. Наведите мышь на то, что надо искать (кнопку, значок).": [
+"src/bin/macropilot-gui/app.rs:730"
+],
+"размер": [
+"src/bin/macropilot-gui/app.rs:744"
+],
+"образец не снят": [
+"src/bin/macropilot-gui/app.rs:752"
+],
+"клик": [
+"src/bin/macropilot-gui/app.rs:755"
+],
+"не кликать": [
+"src/bin/macropilot-gui/app.rs:758",
+"src/bin/macropilot-gui/app.rs:765"
+],
+"левый": [
+"src/bin/macropilot-gui/app.rs:759",
+"src/bin/macropilot-gui/app.rs:766"
+],
+"правый": [
+"src/bin/macropilot-gui/app.rs:760",
+"src/bin/macropilot-gui/app.rs:767"
+],
+"средний": [
+"src/bin/macropilot-gui/app.rs:761",
+"src/bin/macropilot-gui/app.rs:768"
+],
+"сдвиг x": [
+"src/bin/macropilot-gui/app.rs:770"
+],
+"Смещение точки клика от центра образца": [
+"src/bin/macropilot-gui/app.rs:771"
+],
+"Насколько может отличаться цвет каждого пикселя. Помогает при сжатии и сглаживании.": [
+"src/bin/macropilot-gui/app.rs:776"
+],
+"ждать, с": [
+"src/bin/macropilot-gui/app.rs:777",
+"src/bin/macropilot-gui/app.rs:787"
+],
+"0: ждать без конца, пока не остановят": [
+"src/bin/macropilot-gui/app.rs:778",
+"src/bin/macropilot-gui/app.rs:788"
+],
+"пока исчезнет": [
+"src/bin/macropilot-gui/app.rs:779",
+"src/bin/macropilot-gui/app.rs:789"
+],
+"по времени стоп": [
+"src/bin/macropilot-gui/app.rs:781",
+"src/bin/macropilot-gui/app.rs:791"
+],
+"Окно: «{}»": [
+"src/bin/macropilot-gui/app.rs:844"
+],
+"Старт через {countdown} с. Переключитесь в нужное окно.": [
+"src/bin/macropilot-gui/app.rs:868"
+],
+"Работает, действий: {steps_done}": [
+"src/bin/macropilot-gui/app.rs:870"
+],
+"Остановить": [
+"src/bin/macropilot-gui/app.rs:879"
+],
+"Закончить запись": [
+"src/bin/macropilot-gui/app.rs:885"
+],
+"Запустить": [
+"src/bin/macropilot-gui/app.rs:889"
+],
+"Записать": [
+"src/bin/macropilot-gui/app.rs:892"
+],
+"с мышью": [
+"src/bin/macropilot-gui/app.rs:895"
+],
+"Запись добавит движение мыши и колесо (много шагов, лишнее можно удалить)": [
+"src/bin/macropilot-gui/app.rs:895"
+],
+"Отсчёт": [
+"src/bin/macropilot-gui/app.rs:902"
+],
+" с": [
+"src/bin/macropilot-gui/app.rs:903",
+"src/bin/macropilot-gui/app.rs:1106"
+],
+"Можно поставить отложенный старт: 600 = через 10 минут": [
+"src/bin/macropilot-gui/app.rs:904"
+],
+"Стоп через": [
+"src/bin/macropilot-gui/app.rs:905"
+],
+" мин": [
+"src/bin/macropilot-gui/app.rs:906"
+],
+"0 = работать, пока не остановите": [
+"src/bin/macropilot-gui/app.rs:906"
+],
+"Старт": [
+"src/bin/macropilot-gui/app.rs:907"
+],
+"Аварийный стоп": [
+"src/bin/macropilot-gui/app.rs:912"
+],
+"Окно": [
+"src/bin/macropilot-gui/app.rs:917"
+],
+"часть названия окна": [
+"src/bin/macropilot-gui/app.rs:918"
+],
+"Взять окно": [
+"src/bin/macropilot-gui/app.rs:920"
+],
+"Через 3 секунды возьмёт название активного окна": [
+"src/bin/macropilot-gui/app.rs:921"
+],
+"Версия {}": [
+"src/bin/macropilot-gui/app.rs:935"
+],
+"Проверить": [
+"src/bin/macropilot-gui/app.rs:937"
+],
+"Спросить GitHub, есть ли новая версия": [
+"src/bin/macropilot-gui/app.rs:937"
+],
+"Проверяю обновления...": [
+"src/bin/macropilot-gui/app.rs:943"
+],
+"Это последняя версия.": [
+"src/bin/macropilot-gui/app.rs:944"
+],
+"Обновления: {e}": [
+"src/bin/macropilot-gui/app.rs:945"
+],
+"Программа": [
+"src/bin/macropilot-gui/app.rs:952"
+],
+"Запускать с Windows": [
+"src/bin/macropilot-gui/app.rs:953"
+],
+"Автозапуск: {e}": [
+"src/bin/macropilot-gui/app.rs:959"
+],
+"Прятать в трей при закрытии": [
+"src/bin/macropilot-gui/app.rs:964"
+],
+"Окно закрывается, а клавиши запуска продолжают работать. Выход: значок в трее, правая кнопка.": [
+"src/bin/macropilot-gui/app.rs:965"
+],
+"Не удалось создать значок в трее.": [
+"src/bin/macropilot-gui/app.rs:971"
+],
+"Папка макросов": [
+"src/bin/macropilot-gui/app.rs:974"
+],
+"Права администратора: есть": [
+"src/bin/macropilot-gui/app.rs:980"
+],
+"Без прав администратора окна игр, запущенных от администратора, не получат нажатия.": [
+"src/bin/macropilot-gui/app.rs:983"
+],
+"Перезапустить от администратора": [
+"src/bin/macropilot-gui/app.rs:987"
+],
+"Запрос прав отменён.": [
+"src/bin/macropilot-gui/app.rs:992"
+],
+"Сохранённые макросы": [
+"src/bin/macropilot-gui/app.rs:999"
+],
+"Пока пусто. Соберите макрос и нажмите «Сохранить».": [
+"src/bin/macropilot-gui/app.rs:1006"
+],
+"Удалить макрос": [
+"src/bin/macropilot-gui/app.rs:1029"
+],
+"Доступна версия {}": [
+"src/bin/macropilot-gui/app.rs:1051"
+],
+"Обновить": [
+"src/bin/macropilot-gui/app.rs:1052"
+],
+"Скачиваю и проверяю обновление...": [
+"src/bin/macropilot-gui/app.rs:1062"
+],
+"Версия {v} установлена.": [
+"src/bin/macropilot-gui/app.rs:1066"
+],
+"Перезапустить": [
+"src/bin/macropilot-gui/app.rs:1067"
+],
+"Макрос": [
+"src/bin/macropilot-gui/app.rs:1079"
+],
+"Анти-АФК": [
+"src/bin/macropilot-gui/app.rs:1079",
+"src/bin/macropilot-gui/app.rs:1088"
+],
+"Автокликер": [
+"src/bin/macropilot-gui/app.rs:1079",
+"src/bin/macropilot-gui/app.rs:1121"
+],
+"Раз в случайный промежуток нажимает клавишу и (или) двигает мышь, чтобы игра и система не считали вас ушедшим.": [
+"src/bin/macropilot-gui/app.rs:1089"
+],
+"Клавиша": [
+"src/bin/macropilot-gui/app.rs:1092",
+"src/editor.rs:36"
+],
+"пусто: только мышь": [
+"src/bin/macropilot-gui/app.rs:1101"
+],
+"Каждые": [
+"src/bin/macropilot-gui/app.rs:1105"
+],
+"Держать": [
+"src/bin/macropilot-gui/app.rs:1109"
+],
+"Двигать мышь": [
+"src/bin/macropilot-gui/app.rs:1113"
+],
+" пикс.": [
+"src/bin/macropilot-gui/app.rs:1114"
+],
+"Курсор обходит квадрат такого размера и возвращается на место. Клавишу можно не задавать.": [
+"src/bin/macropilot-gui/app.rs:1115"
+],
+"В онлайн-играх автоматические нажатия могут нарушать правила и вести к бану. Используйте в одиночных играх и для своих задач.": [
+"src/bin/macropilot-gui/app.rs:1118"
+],
+"Кликает мышью в том месте, где стоит курсор, пока вы не остановите.": [
+"src/bin/macropilot-gui/app.rs:1122"
+],
+"Кнопка": [
+"src/bin/macropilot-gui/app.rs:1125"
+],
+"Пауза между кликами": [
+"src/bin/macropilot-gui/app.rs:1133"
+],
+"Держать кнопку": [
+"src/bin/macropilot-gui/app.rs:1137"
+],
+"Паузу можно задать диапазоном: каждый раз берётся случайное значение из него.": [
+"src/bin/macropilot-gui/app.rs:1141"
+],
+"Название": [
+"src/bin/macropilot-gui/app.rs:1146"
+],
+"Кругов": [
+"src/bin/macropilot-gui/app.rs:1148"
+],
+"0 = без конца": [
+"src/bin/macropilot-gui/app.rs:1149"
+],
+"Новый": [
+"src/bin/macropilot-gui/app.rs:1151"
+],
+"Сохранить": [
+"src/bin/macropilot-gui/app.rs:1157"
+],
+"Клавиша запуска": [
+"src/bin/macropilot-gui/app.rs:1163"
+],
+"например f10": [
+"src/bin/macropilot-gui/app.rs:1164"
+],
+"Запускает и останавливает этот макрос из любого окна, пока программа открыта. Не берите клавишу, которую макрос сам нажимает.": [
+"src/bin/macropilot-gui/app.rs:1165"
+],
+"Удалить": [
+"src/bin/macropilot-gui/app.rs:1198"
+],
+"Копия": [
+"src/bin/macropilot-gui/app.rs:1201"
+],
+"Дублировать шаг": [
+"src/bin/macropilot-gui/app.rs:1201"
+],
+"Ниже": [
+"src/bin/macropilot-gui/app.rs:1205"
+],
+"Выше": [
+"src/bin/macropilot-gui/app.rs:1208"
+],
+"Добавить:": [
+"src/bin/macropilot-gui/app.rs:1220"
+],
+"MacroPilot работает только в Windows": [
+"src/bin/macropilot-gui/main.rs:15"
+],
+"Открыть MacroPilot": [
+"src/bin/macropilot-gui/tray.rs:19"
+],
+"Выход": [
+"src/bin/macropilot-gui/tray.rs:20"
+],
+"Текст": [
+"src/editor.rs:37"
+],
+"Клик мыши": [
+"src/editor.rs:38"
+],
+"Сдвиг мыши": [
+"src/editor.rs:39"
+],
+"Мышь в точку": [
+"src/editor.rs:40"
+],
+"Колесо": [
+"src/editor.rs:41"
+],
+"Пауза": [
+"src/editor.rs:42"
+],
+"Ждать цвет": [
+"src/editor.rs:43"
+],
+"Если цвет": [
+"src/editor.rs:44"
+],
+"Пока цвет": [
+"src/editor.rs:45"
+],
+"Найти картинку": [
+"src/editor.rs:46"
+],
+"привет": [
+"src/editor.rs:99"
+],
+"шаг {}: {e}": [
+"src/editor.rs:321"
+],
+"цвет «{text}» должен быть вида RRGGBB, например ff8800": [
+"src/model.rs:172"
+],
+"в шаге нет действия (key, type, click, move, move_to, scroll, wait, wait_color, if_color, while_color или find_image)": [
+"src/model.rs:283"
+],
+"в шаге больше одного действия, разделите на два шага": [
+"src/model.rs:284"
+],
+"ошибка в JSON: {e}": [
+"src/model.rs:304"
+],
+"в макросе нет шагов": [
+"src/model.rs:312"
+],
+"клавиша запуска: {e}": [
+"src/model.rs:315"
+],
+"шаг {n}: {e}": [
+"src/model.rs:321",
+"src/model.rs:323",
+"src/model.rs:334",
+"src/model.rs:337",
+"src/model.rs:340",
+"src/model.rs:352",
+"src/model.rs:354",
+"src/model.rs:364"
+],
+"шаг {n}: клавиша «{k}» уже запускает макрос, он сам себя остановит": [
+"src/model.rs:325"
+],
+"шаг {n}: пустой текст": [
+"src/model.rs:330"
+],
+"шаг {n}: в условии должен быть хотя бы один шаг «то»": [
+"src/model.rs:342"
+],
+"шаг {n}: после условия нет столько шагов ({} + {})": [
+"src/model.rs:345"
+],
+"шаг {n}: у условия нет повторов (times)": [
+"src/model.rs:348"
+],
+"шаг {n}: у области поиска ширина и высота должны быть больше нуля": [
+"src/model.rs:357"
+],
+"шаг {n}: у поиска картинки нет повторов (times)": [
+"src/model.rs:360"
+],
+"шаг {n}: в цикле должен быть хотя бы один шаг": [
+"src/model.rs:366"
+],
+"шаг {n}: после цикла нет столько шагов ({})": [
+"src/model.rs:369"
+],
+"шаг {n}: max должно быть больше нуля": [
+"src/model.rs:372"
+],
+"шаг {n}: у цикла нет повторов (times)": [
+"src/model.rs:375"
+],
+"шаг {n}: блок выходит за границы внешнего блока": [
+"src/model.rs:386"
+],
+"шаг {n}: times должно быть больше нуля": [
+"src/model.rs:391"
+],
+"пустое имя клавиши": [
+"src/keys.rs:64"
+],
+"неизвестная клавиша «{name}» (список: macropilot keys)": [
+"src/keys.rs:99"
+],
+"пустая клавиша в сочетании «{name}»": [
+"src/keys.rs:106"
+],
+"лкм": [
+"src/keys.rs:117"
+],
+"пкм": [
+"src/keys.rs:118"
+],
+"скм": [
+"src/keys.rs:119"
+],
+"неизвестная кнопка мыши «{name}» (left, right, middle)": [
+"src/keys.rs:120"
+],
+"макрос": [
+"src/store.rs:19"
+],
+"не открыть {}: {e}": [
+"src/store.rs:41"
+],
+"не создать папку {}: {e}": [
+"src/store.rs:46",
+"src/settings.rs:67"
+],
+"не записать {}: {e}": [
+"src/store.rs:52"
+],
+"не сохранить {}: {e}": [
+"src/store.rs:53"
+],
+"не удалить {}: {e}": [
+"src/store.rs:59"
+],
+"не разобрать ответ GitHub: {e}": [
+"src/update.rs:58"
+],
+"странный номер версии «{}»": [
+"src/update.rs:60"
+],
+"в релизе нет архива для Windows": [
+"src/update.rs:62"
+],
+"в релизе нет контрольной суммы, обновите вручную": [
+"src/update.rs:64"
+],
+"адрес загрузки не с официальной страницы релизов, обновление отменено": [
+"src/update.rs:67"
+],
+"нет связи с GitHub: {e}": [
+"src/update.rs:88"
+],
+"не скачать: {e}": [
+"src/update.rs:89"
+],
+"файл контрольной суммы повреждён": [
+"src/update.rs:102"
+],
+"контрольная сумма не совпала, обновление отменено": [
+"src/update.rs:108"
+],
+"архив повреждён: {e}": [
+"src/update.rs:114",
+"src/update.rs:117"
+],
+"не распаковать {base}: {e}": [
+"src/update.rs:124"
+],
+"{base} слишком большой": [
+"src/update.rs:126"
+],
+"в архиве нет {f}": [
+"src/update.rs:132"
+],
+"не записать {name}: {e}": [
+"src/update.rs:150"
+],
+"не переименовать {name}: {e}": [
+"src/update.rs:152"
+],
+"не поставить новый {name}: {e}": [
+"src/update.rs:155"
+],
+"в папке программы не нашлось exe для обновления": [
+"src/update.rs:173"
+],
+"не определить папку программы": [
+"src/update.rs:199"
+],
+"адрес загрузки не с официальной страницы релизов": [
+"src/update.rs:201"
+],
+"поток макроса завершился с ошибкой": [
+"src/session.rs:47"
+],
+"не записать настройки: {e}": [
+"src/settings.rs:71"
+],
+"не сохранить настройки: {e}": [
+"src/settings.rs:72"
+],
+"не открыть раздел автозапуска в реестре": [
+"src/sys_win.rs:36"
+],
+"реестр вернул ошибку {rc}": [
+"src/sys_win.rs:53"
+],
+"образец повреждён: размер не сходится с данными": [
+"src/image.rs:15"
+],
+"образец повреждён: лишние символы": [
+"src/image.rs:54"
+],
+"размер образца должен быть от {MIN_SIDE} до {MAX_SIDE} пикселей": [
+"src/image.rs:74"
+]
+}

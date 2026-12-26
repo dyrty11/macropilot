@@ -11,13 +11,14 @@ pub struct Tray {
 
 #[cfg(windows)]
 pub fn create(hub: Arc<Mutex<Hub>>) -> Option<Tray> {
+    use macropilot::i18n::tr;
     use tray_icon::menu::{Menu, MenuEvent, MenuItem};
     use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
     let png = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/tray.png")).ok()?;
     let icon = Icon::from_rgba(png.rgba, png.width, png.height).ok()?;
-    let open = MenuItem::new("Открыть MacroPilot", true, None);
-    let quit = MenuItem::new("Выход", true, None);
+    let open = MenuItem::new(tr("Открыть MacroPilot", "Open MacroPilot"), true, None);
+    let quit = MenuItem::new(tr("Выход", "Exit"), true, None);
     let menu = Menu::new();
     menu.append(&open).ok()?;
     menu.append(&quit).ok()?;

@@ -1,5 +1,6 @@
 //! Поиск картинки на экране: образец хранится в макросе как сырые RGB-байты в base64 (без файлов и без PNG),
 //! совпадение ищется по снимку экрана с допуском на канал и небольшой долей несовпавших пикселей.
+use crate::i18n::tr;
 
 /// Картинка: ширина, высота, подряд RGB.
 #[derive(Clone, Debug, PartialEq)]
@@ -12,7 +13,7 @@ pub struct Image {
 impl Image {
     pub fn new(w: usize, h: usize, rgb: Vec<u8>) -> Result<Image, String> {
         if w == 0 || h == 0 || rgb.len() != w * h * 3 {
-            return Err("образец повреждён: размер не сходится с данными".into());
+            return Err(tr("образец повреждён: размер не сходится с данными", "sample is damaged: size does not match the data").into());
         }
         Ok(Image { w, h, rgb })
     }
@@ -51,7 +52,7 @@ pub fn decode(text: &str) -> Result<Vec<u8>, String> {
             b'+' => 62,
             b'/' => 63,
             b'=' | b'\n' | b'\r' | b' ' => continue,
-            _ => return Err("образец повреждён: лишние символы".into()),
+            _ => return Err(tr("образец повреждён: лишние символы", "sample is damaged: extra characters").into()),
         };
         acc = acc << 6 | v as u32;
         bits += 6;
@@ -71,7 +72,7 @@ pub const MIN_SIDE: usize = 4;
 /// Образец из полей макроса.
 pub fn from_parts(w: usize, h: usize, data: &str) -> Result<Image, String> {
     if !(MIN_SIDE..=MAX_SIDE).contains(&w) || !(MIN_SIDE..=MAX_SIDE).contains(&h) {
-        return Err(format!("размер образца должен быть от {MIN_SIDE} до {MAX_SIDE} пикселей"));
+        return Err(crate::trf!("размер образца должен быть от {MIN_SIDE} до {MAX_SIDE} пикселей", "sample size must be from {MIN_SIDE} to {MAX_SIDE} pixels"));
     }
     Image::new(w, h, decode(data)?)
 }

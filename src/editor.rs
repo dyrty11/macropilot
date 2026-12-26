@@ -1,5 +1,6 @@
 //! Строка редактора: удобное для окна представление шага макроса.
 
+use crate::i18n::tr;
 use crate::model::{ColorWait, FindImage, IfColor, ImageSpec, Macro, Ms, Step, WhileColor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,17 +34,17 @@ impl Kind {
     ];
     pub fn label(self) -> &'static str {
         match self {
-            Kind::Key => "Клавиша",
-            Kind::Text => "Текст",
-            Kind::Click => "Клик мыши",
-            Kind::Move => "Сдвиг мыши",
-            Kind::MoveTo => "Мышь в точку",
-            Kind::Scroll => "Колесо",
-            Kind::Wait => "Пауза",
-            Kind::WaitColor => "Ждать цвет",
-            Kind::IfColor => "Если цвет",
-            Kind::WhileColor => "Пока цвет",
-            Kind::FindImage => "Найти картинку",
+            Kind::Key => tr("Клавиша", "Key"),
+            Kind::Text => tr("Текст", "Text"),
+            Kind::Click => tr("Клик мыши", "Mouse click"),
+            Kind::Move => tr("Сдвиг мыши", "Mouse shift"),
+            Kind::MoveTo => tr("Мышь в точку", "Mouse to point"),
+            Kind::Scroll => tr("Колесо", "Wheel"),
+            Kind::Wait => tr("Пауза", "Pause"),
+            Kind::WaitColor => tr("Ждать цвет", "Wait for color"),
+            Kind::IfColor => tr("Если цвет", "If color"),
+            Kind::WhileColor => tr("Пока цвет", "While color"),
+            Kind::FindImage => tr("Найти картинку", "Find image"),
         }
     }
 }
@@ -318,7 +319,7 @@ pub fn depths(rows: &[Row]) -> Vec<usize> {
 }
 
 pub fn rows_from_macro(m: &Macro) -> Result<Vec<Row>, String> {
-    m.steps.iter().enumerate().map(|(i, s)| Row::from_step(s).map_err(|e| format!("шаг {}: {e}", i + 1))).collect()
+    m.steps.iter().enumerate().map(|(i, s)| Row::from_step(s).map_err(|e| crate::trf!("шаг {}: {e}", "step {}: {e}", i + 1))).collect()
 }
 
 pub fn macro_from_rows(name: &str, repeat: u32, hotkey: &str, rows: &[Row]) -> Macro {

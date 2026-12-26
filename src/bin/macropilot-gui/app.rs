@@ -1,6 +1,7 @@
 use crate::tray::{self, Tray};
 use eframe::egui::{self, Color32, CornerRadius, RichText};
 use macropilot::editor::{macro_from_rows, rows_from_macro, Kind, Row};
+use macropilot::i18n::tr;
 use macropilot::input_win::{active_window_title, pressed_keys, Hotkeys};
 use macropilot::keys::{capturable, modifiers_name, parse_combo, parse_key, pressed_name};
 use macropilot::model::{Macro, Ms};
@@ -28,7 +29,9 @@ const DEEP: Color32 = Color32::from_rgb(0x14, 0x14, 0x16);
 
 pub fn run() -> eframe::Result {
     let minimized = std::env::args().any(|a| a == "--minimized");
-    let to_tray = settings::load(&settings::default_path()).to_tray;
+    let first = settings::load(&settings::default_path());
+    macropilot::i18n::set_en(macropilot::i18n::resolve(&first.language));
+    let to_tray = first.to_tray;
     let mut viewport = egui::ViewportBuilder::default().with_inner_size([980.0, 640.0]).with_min_inner_size([900.0, 520.0]).with_title("MacroPilot");
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/logo.png")) {
         viewport = viewport.with_icon(icon);
@@ -117,6 +120,7 @@ struct App {
     saved_settings: Settings,
     to_tray: bool,
     record_mouse: bool,
+    language: String,
     tray: Option<Tray>,
     autostart: bool,
     elevated: bool,
@@ -196,13 +200,14 @@ impl App {
             saved_settings: Settings::default(),
             to_tray: false,
             record_mouse: false,
+            language: "auto".into(),
             tray: None,
             autostart: sys_win::autostart_enabled(),
             elevated: sys_win::is_elevated(),
             upd: Arc::new(Mutex::new(Upd::Checking)),
             dir,
             saved,
-            name: "Новый макрос".into(),
+            name: tr("Новый макрос", "New macro").into(),
             repeat: 0,
             rows: vec![Row::new(Kind::Key), Row::new(Kind::Wait)],
             tab: Tab::Macro,
@@ -221,7 +226,7 @@ impl App {
             macro_hotkey: String::new(),
             macro_keys: Vec::new(),
             mode: Mode::Idle,
-            status: "Готов. Старт и остановка: F9, аварийная остановка: F8.".into(),
+            status: tr("Готов. Старт и остановка: F9, аварийная остановка: F8.", "Ready. Start and stop: F9, emergency stop: F8.").into(),
             error: false,
         };
         app.refresh_macro_keys();
@@ -236,7 +241,7 @@ impl App {
             // Только для снимков экрана: показать окно обновления без обращения к GitHub.
             let rel = Release {
                 version: "9.9.9".into(),
-                notes: "Что нового: пример текста из журнала изменений.".into(),
+                notes: tr("Что нового: пример текста из журнала изменений.", "What's new: sample text from the changelog.").into(),
                 zip_url: String::new(),
                 sha_url: String::new(),
             };
@@ -282,6 +287,7 @@ impl App {
         self.clicker = Clicker { button: s.click_button.clone(), every: s.click_every, hold: s.click_hold };
         self.to_tray = s.to_tray;
         self.record_mouse = s.record_mouse;
+        self.language = s.language.clone();
     }
 
     fn to_settings(&self) -> Settings {
@@ -307,6 +313,7 @@ impl App {
             click_hold: self.clicker.hold,
             to_tray: self.to_tray,
             record_mouse: self.record_mouse,
+            language: self.language.clone(),
         }
     }
 
@@ -357,7 +364,7 @@ impl App {
         match parse_key(&self.stop_key) {
             Ok(k) => Some(k.vk),
             Err(e) => {
-                self.say(format!("Стоп-клавиша: {e}"), true);
+                self.say(macropilot::trf!("Стоп-клавиша: {e}", "Stop key: {e}"), true);
                 None
             }
         }
@@ -441,14 +448,17 @@ impl App {
         let m = self.tab_macro();
         let r = self.hub.lock().unwrap().launch(m);
         match r {
-            Ok(()) => self.say("Запуск...", false),
+            Ok(()) => self.say(tr("Запуск...", "Starting..."), false),
             Err(e) => self.say(e, true),
         }
     }
 
     fn grab_window(&mut self, ctx: &egui::Context) {
         self.grabbing = true;
-        self.say("Переключитесь на нужное окно: через 3 секунды возьму его название.", false);
+        self.say(
+            tr("Переключитесь на нужное окно: через 3 секунды возьму его название.", "Switch to the window you need: I will read its title in 3 seconds."),
+            false,
+        );
         let (slot, c) = (self.grabbed.clone(), ctx.clone());
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_secs(3));
@@ -463,7 +473,7 @@ impl App {
             if let Some(r) = self.rows.get_mut(i).filter(|r| r.kind == Kind::FindImage) {
                 let (w, h) = (spec.w, spec.h);
                 r.image = Some(spec);
-                self.say(format!("Образец снят: {w}x{h} пикселей."), false);
+                self.say(macropilot::trf!("Образец снят: {w}x{h} пикселей.", "Sample captured: {w}x{h} pixels."), false);
             }
         }
         let Some((i, x, y, color)) = PICKED.lock().unwrap().take() else { return };
@@ -471,15 +481,22 @@ impl App {
             r.x = x;
             r.y = y;
             r.color = color;
-            self.say(format!("Взята точка {x}, {y}."), false);
+            self.say(macropilot::trf!("Взята точка {x}, {y}.", "Point taken: {x}, {y}."), false);
         }
     }
 
     fn start_record(&mut self) {
         let Some(vk) = self.stop_vk() else { return };
         self.mode = Mode::Rec(RecordSession::start(vk, self.record_mouse));
-        let what = if self.record_mouse { "клавиши и мышь" } else { "нужные клавиши" };
-        self.say(format!("Идёт запись, делайте: {what}. {} останавливает запись.", self.stop_key.to_uppercase()), false);
+        let what = if self.record_mouse { tr("клавиши и мышь", "keys and mouse") } else { tr("нужные клавиши", "the keys you need") };
+        self.say(
+            macropilot::trf!(
+                "Идёт запись, делайте: {what}. {} останавливает запись.",
+                "Recording. Do this: {what}. {} stops the recording.",
+                self.stop_key.to_uppercase()
+            ),
+            false,
+        );
     }
 
     fn poll(&mut self) {
@@ -489,7 +506,16 @@ impl App {
             hub.finished.take()
         };
         match finished {
-            Some(Ok(r)) => self.say(format!("{}: кругов {}, действий {}.", if r.stopped { "Остановлено" } else { "Готово" }, r.rounds, r.steps), false),
+            Some(Ok(r)) => self.say(
+                macropilot::trf!(
+                    "{}: кругов {}, действий {}.",
+                    "{}: rounds {}, actions {}.",
+                    if r.stopped { tr("Остановлено", "Stopped") } else { tr("Готово", "Done") },
+                    r.rounds,
+                    r.steps
+                ),
+                false,
+            ),
             Some(Err(e)) => self.say(e, true),
             None => {}
         }
@@ -505,7 +531,13 @@ impl App {
                 Ok(rows) => {
                     self.rows.extend(rows);
                     self.tab = Tab::Macro;
-                    self.say(format!("Записано шагов: {n}. Они добавлены в конец макроса."), false);
+                    self.say(
+                        macropilot::trf!(
+                            "Записано шагов: {n}. Они добавлены в конец макроса.",
+                            "Steps recorded: {n}. They were added to the end of the macro."
+                        ),
+                        false,
+                    );
                 }
                 Err(e) => self.say(e, true),
             }
@@ -519,7 +551,7 @@ impl App {
                 self.name = n.clone();
                 self.saved = store::list(&self.dir);
                 self.refresh_macro_keys();
-                self.say(format!("Сохранено: {n}"), false);
+                self.say(macropilot::trf!("Сохранено: {n}", "Saved: {n}"), false);
             }
             Err(e) => self.say(e, true),
         }
@@ -533,7 +565,7 @@ impl App {
                 self.macro_hotkey = m.hotkey.clone().unwrap_or_default();
                 self.rows = rows;
                 self.tab = Tab::Macro;
-                self.say(format!("Открыт макрос «{name}»"), false);
+                self.say(macropilot::trf!("Открыт макрос «{name}»", "Opened macro “{name}”"), false);
             }
             Err(e) => self.say(e, true),
         }
@@ -544,7 +576,7 @@ impl App {
             Ok(()) => {
                 self.saved = store::list(&self.dir);
                 self.refresh_macro_keys();
-                self.say(format!("Удалён макрос «{name}»"), false);
+                self.say(macropilot::trf!("Удалён макрос «{name}»", "Deleted macro “{name}”"), false);
             }
             Err(e) => self.say(e, true),
         }
@@ -570,10 +602,14 @@ fn kind_combo(ui: &mut egui::Ui, i: usize, row: &mut Row) {
 
 /// Кнопка «Нажать клавишу»: после клика следующая нажатая клавиша (или сочетание) вписывается в поле.
 fn capture_button(ui: &mut egui::Ui, active: bool) -> bool {
-    let (text, fill) = if active { ("Жмите клавишу...", ORANGE) } else { ("Нажать клавишу", CARD_HI) };
+    let (text, fill) =
+        if active { (tr("Жмите клавишу...", "Press a key..."), ORANGE) } else { (tr("Нажать клавишу", "Press a key"), CARD_HI) };
     let color = if active { Color32::BLACK } else { Color32::WHITE };
     ui.add(egui::Button::new(RichText::new(text).color(color)).fill(fill).corner_radius(14))
-        .on_hover_text("Нажмите кнопку, затем нужную клавишу на клавиатуре. Повторный клик отменяет.")
+        .on_hover_text(tr(
+            "Нажмите кнопку, затем нужную клавишу на клавиатуре. Повторный клик отменяет.",
+            "Click the button, then press the key you need. Clicking again cancels.",
+        ))
         .clicked()
 }
 
@@ -588,36 +624,36 @@ fn toggle_capture(cap: &mut Option<Capture>, target: Target, combo: bool) {
 fn row_edit(ui: &mut egui::Ui, i: usize, row: &mut Row, cap: &mut Option<Capture>) {
     match row.kind {
         Kind::Key => {
-            ui.add(egui::TextEdit::singleline(&mut row.key).desired_width(140.0).hint_text("w или ctrl+c"));
+            ui.add(egui::TextEdit::singleline(&mut row.key).desired_width(140.0).hint_text(tr("w или ctrl+c", "w or ctrl+c")));
             if capture_button(ui, cap.as_ref().is_some_and(|c| c.target == Target::Row(i))) {
                 toggle_capture(cap, Target::Row(i), true);
             }
             if parse_combo(&row.key).is_err() {
-                ui.colored_label(ORANGE, "нет такой клавиши");
+                ui.colored_label(ORANGE, tr("нет такой клавиши", "no such key"));
             }
-            ui.label("держать");
-            range_edit(ui, &mut row.hold, " мс");
+            ui.label(tr("держать", "hold"));
+            range_edit(ui, &mut row.hold, tr(" мс", " ms"));
         }
         Kind::Text => {
             ui.add(egui::TextEdit::singleline(&mut row.text).desired_width(260.0));
-            ui.label("пауза между буквами");
-            range_edit(ui, &mut row.hold, " мс");
+            ui.label(tr("пауза между буквами", "pause between letters"));
+            range_edit(ui, &mut row.hold, tr(" мс", " ms"));
         }
         Kind::Click => {
             egui::ComboBox::from_id_salt(("btn", i))
                 .width(110.0)
                 .selected_text(match row.button.as_str() {
-                    "right" => "правая",
-                    "middle" => "средняя",
-                    _ => "левая",
+                    "right" => tr("правая", "right"),
+                    "middle" => tr("средняя", "middle"),
+                    _ => tr("левая", "left"),
                 })
                 .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut row.button, "left".to_string(), "левая");
-                    ui.selectable_value(&mut row.button, "right".to_string(), "правая");
-                    ui.selectable_value(&mut row.button, "middle".to_string(), "средняя");
+                    ui.selectable_value(&mut row.button, "left".to_string(), tr("левая", "left"));
+                    ui.selectable_value(&mut row.button, "right".to_string(), tr("правая", "right"));
+                    ui.selectable_value(&mut row.button, "middle".to_string(), tr("средняя", "middle"));
                 });
-            ui.label("держать");
-            range_edit(ui, &mut row.hold, " мс");
+            ui.label(tr("держать", "hold"));
+            range_edit(ui, &mut row.hold, tr(" мс", " ms"));
         }
         Kind::Move | Kind::MoveTo => {
             ui.label("x");
@@ -626,12 +662,12 @@ fn row_edit(ui: &mut egui::Ui, i: usize, row: &mut Row, cap: &mut Option<Capture
             ui.add(egui::DragValue::new(&mut row.y));
         }
         Kind::Scroll => {
-            ui.label("щелчков (минус вниз)");
+            ui.label(tr("щелчков (минус вниз)", "clicks (negative = down)"));
             ui.add(egui::DragValue::new(&mut row.scroll));
         }
         Kind::Wait => {
-            ui.label("от и до");
-            range_edit(ui, &mut row.wait, " мс");
+            ui.label(tr("от и до", "from and to"));
+            range_edit(ui, &mut row.wait, tr(" мс", " ms"));
         }
         Kind::WaitColor => color_edit(ui, i, row),
         Kind::IfColor => if_edit(ui, i, row),
@@ -639,11 +675,11 @@ fn row_edit(ui: &mut egui::Ui, i: usize, row: &mut Row, cap: &mut Option<Capture
         Kind::FindImage => find_edit(ui, i, row),
     }
     if matches!(row.kind, Kind::Key | Kind::Click) {
-        ui.label("раз");
+        ui.label(tr("раз", "times"));
         ui.add(egui::DragValue::new(&mut row.times).range(1..=100000));
         if row.times > 1 {
-            ui.label("через");
-            ui.add(egui::DragValue::new(&mut row.every).suffix(" мс").speed(10.0));
+            ui.label(tr("через", "every"));
+            ui.add(egui::DragValue::new(&mut row.every).suffix(tr(" мс", " ms")).speed(10.0));
         }
     }
 }
@@ -654,7 +690,7 @@ fn point_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
     ui.add(egui::DragValue::new(&mut row.x));
     ui.label("y");
     ui.add(egui::DragValue::new(&mut row.y));
-    ui.label("цвет");
+    ui.label(tr("цвет", "color"));
     ui.add(egui::TextEdit::singleline(&mut row.color).desired_width(70.0).hint_text("ff8800"));
     match macropilot::model::parse_rgb(&row.color) {
         Ok((r, g, b)) => {
@@ -662,10 +698,16 @@ fn point_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
             ui.painter().rect_filled(rect, 6, Color32::from_rgb(r, g, b));
         }
         Err(_) => {
-            ui.colored_label(ORANGE, "нужно RRGGBB");
+            ui.colored_label(ORANGE, tr("нужно RRGGBB", "use RRGGBB"));
         }
     }
-    if ui.button("Взять точку").on_hover_text("Через 3 секунды возьмёт координаты и цвет под курсором. Наведите мышь на нужное место.").clicked()
+    if ui
+        .button(tr("Взять точку", "Pick point"))
+        .on_hover_text(tr(
+            "Через 3 секунды возьмёт координаты и цвет под курсором. Наведите мышь на нужное место.",
+            "In 3 seconds it takes the coordinates and color under the cursor. Point the mouse at the spot.",
+        ))
+        .clicked()
     {
         let ctx = ui.ctx().clone();
         std::thread::spawn(move || {
@@ -676,28 +718,33 @@ fn point_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
             ctx.request_repaint();
         });
     }
-    ui.label("допуск");
+    ui.label(tr("допуск", "tolerance"));
     ui.add(egui::DragValue::new(&mut row.tol).range(0..=100));
 }
 
 fn if_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
     point_edit(ui, i, row);
-    ui.checkbox(&mut row.absent, "если цвета нет");
-    ui.label("то: шагов");
+    ui.checkbox(&mut row.absent, tr("если цвета нет", "if color is absent"));
+    ui.label(tr("то: шагов", "then: steps"));
     ui.add(egui::DragValue::new(&mut row.then).range(1..=500));
-    ui.label("иначе: шагов");
-    ui.add(egui::DragValue::new(&mut row.otherwise).range(0..=500))
-        .on_hover_text("Эти шаги идут сразу за шагами «то» и выполняются, если цвет не совпал. Условия можно вкладывать.");
+    ui.label(tr("иначе: шагов", "else: steps"));
+    ui.add(egui::DragValue::new(&mut row.otherwise).range(0..=500)).on_hover_text(tr(
+        "Эти шаги идут сразу за шагами «то» и выполняются, если цвет не совпал. Условия можно вкладывать.",
+        "These steps follow the “then” steps and run when the color did not match. Conditions can be nested.",
+    ));
 }
 
 fn while_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
     point_edit(ui, i, row);
-    ui.checkbox(&mut row.absent, "пока цвета нет");
-    ui.label("шагов в цикле");
-    ui.add(egui::DragValue::new(&mut row.then).range(1..=500))
-        .on_hover_text("Столько следующих шагов повторяются, пока верно условие. Условие проверяется перед каждым проходом.");
-    ui.label("не больше раз");
-    ui.add(egui::DragValue::new(&mut row.max).range(0..=100000)).on_hover_text("0: без ограничения (останавливает стоп-клавиша)");
+    ui.checkbox(&mut row.absent, tr("пока цвета нет", "while color is absent"));
+    ui.label(tr("шагов в цикле", "steps in loop"));
+    ui.add(egui::DragValue::new(&mut row.then).range(1..=500)).on_hover_text(tr(
+        "Столько следующих шагов повторяются, пока верно условие. Условие проверяется перед каждым проходом.",
+        "This many following steps repeat while the condition holds. The condition is checked before every pass.",
+    ));
+    ui.label(tr("не больше раз", "at most times"));
+    ui.add(egui::DragValue::new(&mut row.max).range(0..=100000))
+        .on_hover_text(tr("0: без ограничения (останавливает стоп-клавиша)", "0: no limit (the stop key stops it)"));
 }
 
 /// Маленькая картинка образца в строке шага.
@@ -712,7 +759,7 @@ fn sample_preview(ui: &mut egui::Ui, spec: &macropilot::model::ImageSpec) {
         Some(t) => t,
         None => {
             let Ok(img) = macropilot::image::from_parts(spec.w, spec.h, &spec.data) else {
-                ui.colored_label(ORANGE, "образец повреждён");
+                ui.colored_label(ORANGE, tr("образец повреждён", "sample is damaged"));
                 return;
             };
             let t = ctx.load_texture("sample", egui::ColorImage::from_rgb([img.w, img.h], &img.rgb), egui::TextureOptions::NEAREST);
@@ -726,8 +773,11 @@ fn sample_preview(ui: &mut egui::Ui, spec: &macropilot::model::ImageSpec) {
 
 fn find_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
     if ui
-        .button("Взять образец")
-        .on_hover_text("Через 3 секунды снимет квадрат вокруг курсора. Наведите мышь на то, что надо искать (кнопку, значок).")
+        .button(tr("Взять образец", "Take sample"))
+        .on_hover_text(tr(
+            "Через 3 секунды снимет квадрат вокруг курсора. Наведите мышь на то, что надо искать (кнопку, значок).",
+            "In 3 seconds it captures a square around the cursor. Point the mouse at what you want to find (a button, an icon).",
+        ))
         .clicked()
     {
         let ctx = ui.ctx().clone();
@@ -741,7 +791,7 @@ fn find_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
             ctx.request_repaint();
         });
     }
-    ui.label("размер");
+    ui.label(tr("размер", "size"));
     ui.add(egui::DragValue::new(&mut row.size).range(8..=128));
     match row.image.clone() {
         Some(spec) => {
@@ -749,46 +799,48 @@ fn find_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
             ui.label(format!("{}x{}", spec.w, spec.h));
         }
         None => {
-            ui.colored_label(ORANGE, "образец не снят");
+            ui.colored_label(ORANGE, tr("образец не снят", "no sample yet"));
         }
     }
-    ui.label("клик");
+    ui.label(tr("клик", "click"));
     egui::ComboBox::from_id_salt(("click_image", i))
         .selected_text(match row.click.as_str() {
-            "" => "не кликать",
-            "left" => "левый",
-            "right" => "правый",
-            "middle" => "средний",
+            "" => tr("не кликать", "no click"),
+            "left" => tr("левый", "left"),
+            "right" => tr("правый", "right"),
+            "middle" => tr("средний", "middle"),
             other => other,
         })
         .show_ui(ui, |ui| {
-            ui.selectable_value(&mut row.click, String::new(), "не кликать");
-            ui.selectable_value(&mut row.click, "left".to_string(), "левый");
-            ui.selectable_value(&mut row.click, "right".to_string(), "правый");
-            ui.selectable_value(&mut row.click, "middle".to_string(), "средний");
+            ui.selectable_value(&mut row.click, String::new(), tr("не кликать", "no click"));
+            ui.selectable_value(&mut row.click, "left".to_string(), tr("левый", "left"));
+            ui.selectable_value(&mut row.click, "right".to_string(), tr("правый", "right"));
+            ui.selectable_value(&mut row.click, "middle".to_string(), tr("средний", "middle"));
         });
-    ui.label("сдвиг x");
-    ui.add(egui::DragValue::new(&mut row.x)).on_hover_text("Смещение точки клика от центра образца");
+    ui.label(tr("сдвиг x", "offset x"));
+    ui.add(egui::DragValue::new(&mut row.x)).on_hover_text(tr("Смещение точки клика от центра образца", "Offset of the click point from the sample center"));
     ui.label("y");
     ui.add(egui::DragValue::new(&mut row.y));
-    ui.label("допуск");
-    ui.add(egui::DragValue::new(&mut row.tol).range(0..=100))
-        .on_hover_text("Насколько может отличаться цвет каждого пикселя. Помогает при сжатии и сглаживании.");
-    ui.label("ждать, с");
-    ui.add(egui::DragValue::new(&mut row.timeout).range(0..=86400)).on_hover_text("0: ждать без конца, пока не остановят");
-    ui.checkbox(&mut row.gone, "пока исчезнет");
+    ui.label(tr("допуск", "tolerance"));
+    ui.add(egui::DragValue::new(&mut row.tol).range(0..=100)).on_hover_text(tr(
+        "Насколько может отличаться цвет каждого пикселя. Помогает при сжатии и сглаживании.",
+        "How much each pixel's color may differ. Helps with compression and smoothing.",
+    ));
+    ui.label(tr("ждать, с", "wait, s"));
+    ui.add(egui::DragValue::new(&mut row.timeout).range(0..=86400)).on_hover_text(tr("0: ждать без конца, пока не остановят", "0: wait forever until stopped"));
+    ui.checkbox(&mut row.gone, tr("пока исчезнет", "until it disappears"));
     if row.timeout > 0 {
-        ui.checkbox(&mut row.stop_on_timeout, "по времени стоп");
+        ui.checkbox(&mut row.stop_on_timeout, tr("по времени стоп", "stop on timeout"));
     }
 }
 
 fn color_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
     point_edit(ui, i, row);
-    ui.label("ждать, с");
-    ui.add(egui::DragValue::new(&mut row.timeout).range(0..=86400)).on_hover_text("0: ждать без конца, пока не остановят");
-    ui.checkbox(&mut row.gone, "пока исчезнет");
+    ui.label(tr("ждать, с", "wait, s"));
+    ui.add(egui::DragValue::new(&mut row.timeout).range(0..=86400)).on_hover_text(tr("0: ждать без конца, пока не остановят", "0: wait forever until stopped"));
+    ui.checkbox(&mut row.gone, tr("пока исчезнет", "until it disappears"));
     if row.timeout > 0 {
-        ui.checkbox(&mut row.stop_on_timeout, "по времени стоп");
+        ui.checkbox(&mut row.stop_on_timeout, tr("по времени стоп", "stop on timeout"));
     }
 }
 
@@ -841,7 +893,7 @@ impl eframe::App for App {
         if let Some(t) = taken {
             self.grabbing = false;
             self.window = t;
-            let msg = format!("Окно: «{}»", self.window);
+            let msg = macropilot::trf!("Окно: «{}»", "Window: “{}”", self.window);
             self.say(msg, false);
         }
         // Состояние запуска: идёт ли макрос, сколько осталось до старта, какой шаг сейчас.
@@ -865,9 +917,9 @@ impl eframe::App for App {
         }
         if running {
             self.status = if countdown > 0 {
-                format!("Старт через {countdown} с. Переключитесь в нужное окно.")
+                macropilot::trf!("Старт через {countdown} с. Переключитесь в нужное окно.", "Starting in {countdown} s. Switch to the window you need.")
             } else {
-                format!("Работает, действий: {steps_done}")
+                macropilot::trf!("Работает, действий: {steps_done}", "Running, actions: {steps_done}")
             };
             self.error = false;
         }
@@ -876,49 +928,53 @@ impl eframe::App for App {
         egui::Panel::bottom("bar").frame(egui::Frame::new().fill(CARD).inner_margin(14.0)).show(ui, |ui| {
             ui.horizontal(|ui| {
                 if running {
-                    if ui.add(big_button("Остановить", ORANGE, true)).clicked() {
+                    if ui.add(big_button(tr("Остановить", "Stop"), ORANGE, true)).clicked() {
                         if let Some(st) = &run_stop {
                             st.trigger();
                         }
                     }
                 } else if let Mode::Rec(rs) = &self.mode {
-                    if ui.add(big_button("Закончить запись", ORANGE, true)).clicked() {
+                    if ui.add(big_button(tr("Закончить запись", "Finish recording"), ORANGE, true)).clicked() {
                         rs.stop.trigger();
                     }
                 } else {
-                    if ui.add(big_button("Запустить", BLUE, false)).clicked() {
+                    if ui.add(big_button(tr("Запустить", "Run"), BLUE, false)).clicked() {
                         self.start_current();
                     }
-                    if ui.add(big_button("Записать", Color32::from_rgb(0x2c, 0x2c, 0x30), false)).clicked() {
+                    if ui.add(big_button(tr("Записать", "Record"), Color32::from_rgb(0x2c, 0x2c, 0x30), false)).clicked() {
                         self.start_record();
                     }
-                    ui.checkbox(&mut self.record_mouse, "с мышью").on_hover_text("Запись добавит движение мыши и колесо (много шагов, лишнее можно удалить)");
+                    ui.checkbox(&mut self.record_mouse, tr("с мышью", "with mouse")).on_hover_text(tr(
+                        "Запись добавит движение мыши и колесо (много шагов, лишнее можно удалить)",
+                        "Recording will add mouse movement and wheel (many steps, extras can be deleted)",
+                    ));
                 }
                 let color = if self.error { ORANGE } else { Color32::from_gray(180) };
                 ui.add(egui::Label::new(RichText::new(&self.status).color(color)).wrap());
             });
             ui.add_enabled_ui(!busy, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Отсчёт");
-                    ui.add(egui::DragValue::new(&mut self.delay).range(0..=86400).suffix(" с"))
-                        .on_hover_text("Можно поставить отложенный старт: 600 = через 10 минут");
-                    ui.label("Стоп через");
-                    ui.add(egui::DragValue::new(&mut self.minutes).range(0..=100000).suffix(" мин")).on_hover_text("0 = работать, пока не остановите");
-                    ui.label("Старт");
+                    ui.label(tr("Отсчёт", "Countdown"));
+                    ui.add(egui::DragValue::new(&mut self.delay).range(0..=86400).suffix(tr(" с", " s")))
+                        .on_hover_text(tr("Можно поставить отложенный старт: 600 = через 10 минут", "You can delay the start: 600 = in 10 minutes"));
+                    ui.label(tr("Стоп через", "Stop after"));
+                    ui.add(egui::DragValue::new(&mut self.minutes).range(0..=100000).suffix(tr(" мин", " min")))
+                        .on_hover_text(tr("0 = работать, пока не остановите", "0 = run until you stop it"));
+                    ui.label(tr("Старт", "Start"));
                     ui.add(egui::TextEdit::singleline(&mut self.start_key).desired_width(40.0));
                     if capture_button(ui, self.capture.as_ref().is_some_and(|c| c.target == Target::Start)) {
                         toggle_capture(&mut self.capture, Target::Start, false);
                     }
-                    ui.label("Аварийный стоп");
+                    ui.label(tr("Аварийный стоп", "Emergency stop"));
                     ui.add(egui::TextEdit::singleline(&mut self.stop_key).desired_width(40.0));
                     if capture_button(ui, self.capture.as_ref().is_some_and(|c| c.target == Target::Stop)) {
                         toggle_capture(&mut self.capture, Target::Stop, false);
                     }
-                    ui.label("Окно");
-                    ui.add(egui::TextEdit::singleline(&mut self.window).hint_text("часть названия окна").desired_width(190.0));
+                    ui.label(tr("Окно", "Window"));
+                    ui.add(egui::TextEdit::singleline(&mut self.window).hint_text(tr("часть названия окна", "part of the window title")).desired_width(190.0));
                     if ui
-                        .add_enabled(!self.grabbing, egui::Button::new("Взять окно"))
-                        .on_hover_text("Через 3 секунды возьмёт название активного окна")
+                        .add_enabled(!self.grabbing, egui::Button::new(tr("Взять окно", "Pick window")))
+                        .on_hover_text(tr("Через 3 секунды возьмёт название активного окна", "In 3 seconds it takes the title of the active window"))
                         .clicked()
                     {
                         self.grab_window(&ctx);
@@ -932,78 +988,105 @@ impl eframe::App for App {
             ui.label(RichText::new("MacroPilot").size(20.0).strong());
             ui.add_space(4.0);
             ui.horizontal(|ui| {
-                ui.label(RichText::new(format!("Версия {}", update::VERSION)).weak());
+                ui.label(RichText::new(macropilot::trf!("Версия {}", "Version {}", update::VERSION)).weak());
                 let checking = matches!(*self.upd.lock().unwrap(), Upd::Checking | Upd::Installing);
-                if ui.add_enabled(!checking, egui::Button::new("Проверить").corner_radius(12)).on_hover_text("Спросить GitHub, есть ли новая версия").clicked()
+                if ui
+                    .add_enabled(!checking, egui::Button::new(tr("Проверить", "Check")).corner_radius(12))
+                    .on_hover_text(tr("Спросить GitHub, есть ли новая версия", "Ask GitHub whether there is a new version"))
+                    .clicked()
                 {
                     self.check_update(&ctx);
                 }
             });
             let note = match &*self.upd.lock().unwrap() {
-                Upd::Checking => Some(("Проверяю обновления...".to_string(), false)),
-                Upd::Latest => Some(("Это последняя версия.".to_string(), false)),
-                Upd::Failed(e) => Some((format!("Обновления: {e}"), true)),
+                Upd::Checking => Some((tr("Проверяю обновления...", "Checking for updates...").to_string(), false)),
+                Upd::Latest => Some((tr("Это последняя версия.", "This is the latest version.").to_string(), false)),
+                Upd::Failed(e) => Some((macropilot::trf!("Обновления: {e}", "Updates: {e}"), true)),
                 _ => None,
             };
             if let Some((t, bad)) = note {
                 ui.add(egui::Label::new(RichText::new(t).small().color(if bad { ORANGE } else { Color32::from_gray(120) })).wrap());
             }
             ui.add_space(6.0);
-            egui::CollapsingHeader::new("Программа").show(ui, |ui| {
-                if ui.checkbox(&mut self.autostart, "Запускать с Windows").changed() {
+            egui::CollapsingHeader::new(tr("Программа", "Program")).show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(tr("Язык", "Language"));
+                    let shown = match self.language.as_str() {
+                        "ru" => "Русский",
+                        "en" => "English",
+                        _ => tr("Как в системе", "System default"),
+                    };
+                    let before = self.language.clone();
+                    egui::ComboBox::from_id_salt("language").selected_text(shown).show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.language, "auto".to_string(), tr("Как в системе", "System default"));
+                        ui.selectable_value(&mut self.language, "ru".to_string(), "Русский");
+                        ui.selectable_value(&mut self.language, "en".to_string(), "English");
+                    });
+                    if self.language != before {
+                        macropilot::i18n::set_en(macropilot::i18n::resolve(&self.language));
+                    }
+                });
+                ui.weak(tr("Значок в трее сменит язык после перезапуска.", "The tray icon changes language after a restart."));
+                if ui.checkbox(&mut self.autostart, tr("Запускать с Windows", "Start with Windows")).changed() {
                     let exe = update::exe_path().unwrap_or_default();
                     match sys_win::set_autostart(self.autostart, &exe) {
                         Ok(()) => {}
                         Err(e) => {
                             self.autostart = !self.autostart;
-                            self.say(format!("Автозапуск: {e}"), true);
+                            self.say(macropilot::trf!("Автозапуск: {e}", "Autostart: {e}"), true);
                         }
                     }
                 }
                 if ui
-                    .checkbox(&mut self.to_tray, "Прятать в трей при закрытии")
-                    .on_hover_text("Окно закрывается, а клавиши запуска продолжают работать. Выход: значок в трее, правая кнопка.")
+                    .checkbox(&mut self.to_tray, tr("Прятать в трей при закрытии", "Hide to tray on close"))
+                    .on_hover_text(tr(
+                        "Окно закрывается, а клавиши запуска продолжают работать. Выход: значок в трее, правая кнопка.",
+                        "The window closes but the start keys keep working. Exit: tray icon, right click.",
+                    ))
                     .changed()
                 {
                     self.tray = if self.to_tray { tray::create(self.hub.clone()) } else { None };
                     if self.to_tray && self.tray.is_none() {
                         self.to_tray = false;
-                        self.say("Не удалось создать значок в трее.", true);
+                        self.say(tr("Не удалось создать значок в трее.", "Could not create the tray icon."), true);
                     }
                 }
-                if ui.button("Папка макросов").clicked() {
+                if ui.button(tr("Папка макросов", "Macros folder")).clicked() {
                     let _ = std::fs::create_dir_all(&self.dir);
                     let _ = std::process::Command::new("explorer").arg(&self.dir).spawn();
                 }
                 ui.add_space(4.0);
                 if self.elevated {
-                    ui.label(RichText::new("Права администратора: есть").small().color(Color32::from_gray(150)));
+                    ui.label(RichText::new(tr("Права администратора: есть", "Administrator rights: yes")).small().color(Color32::from_gray(150)));
                 } else {
                     ui.label(
-                        RichText::new("Без прав администратора окна игр, запущенных от администратора, не получат нажатия.")
-                            .small()
-                            .color(Color32::from_gray(150)),
+                        RichText::new(tr(
+                            "Без прав администратора окна игр, запущенных от администратора, не получат нажатия.",
+                            "Without administrator rights, windows of games started as administrator will not receive key presses.",
+                        ))
+                        .small()
+                        .color(Color32::from_gray(150)),
                     );
-                    if ui.button("Перезапустить от администратора").clicked() {
+                    if ui.button(tr("Перезапустить от администратора", "Restart as administrator")).clicked() {
                         if let Some(exe) = update::exe_path() {
                             if sys_win::relaunch_as_admin(&exe) {
                                 std::process::exit(0);
                             } else {
-                                self.say("Запрос прав отменён.", false);
+                                self.say(tr("Запрос прав отменён.", "The rights request was cancelled."), false);
                             }
                         }
                     }
                 }
             });
             ui.add_space(6.0);
-            ui.label(RichText::new("Сохранённые макросы").weak());
+            ui.label(RichText::new(tr("Сохранённые макросы", "Saved macros")).weak());
             let mut open: Option<String> = None;
             let mut del: Option<String> = None;
             egui::ScrollArea::vertical().show(ui, |ui| {
                 // Ширина кнопки считается один раз и с запасом: иначе содержимое чуть шире панели, и она растёт каждый кадр.
                 let btn_w = (ui.available_width() - 26.0 - ui.spacing().item_spacing.x - 6.0).max(60.0);
                 if self.saved.is_empty() {
-                    ui.weak("Пока пусто. Соберите макрос и нажмите «Сохранить».");
+                    ui.weak(tr("Пока пусто. Соберите макрос и нажмите «Сохранить».", "Nothing yet. Build a macro and press “Save”."));
                 }
                 for n in &self.saved {
                     let on = *n == self.name;
@@ -1026,7 +1109,10 @@ impl eframe::App for App {
                         {
                             open = Some(n.clone());
                         }
-                        if ui.add(egui::Button::new("×").corner_radius(16).min_size(egui::vec2(26.0, 30.0))).on_hover_text("Удалить макрос").clicked()
+                        if ui
+                            .add(egui::Button::new("×").corner_radius(16).min_size(egui::vec2(26.0, 30.0)))
+                            .on_hover_text(tr("Удалить макрос", "Delete macro"))
+                            .clicked()
                         {
                             del = Some(n.clone());
                         }
@@ -1048,8 +1134,8 @@ impl eframe::App for App {
             match upd {
                 Upd::Available(rel) => card(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("Доступна версия {}", rel.version)).strong().size(16.0));
-                        if ui.add_enabled(!busy, egui::Button::new(RichText::new("Обновить").strong()).fill(BLUE).corner_radius(16)).clicked() {
+                        ui.label(RichText::new(macropilot::trf!("Доступна версия {}", "Version {} is available", rel.version)).strong().size(16.0));
+                        if ui.add_enabled(!busy, egui::Button::new(RichText::new(tr("Обновить", "Update")).strong()).fill(BLUE).corner_radius(16)).clicked() {
                             self.install_update(rel.clone(), &ctx);
                         }
                     });
@@ -1059,12 +1145,12 @@ impl eframe::App for App {
                     }
                 }),
                 Upd::Installing => card(ui, |ui| {
-                    ui.label("Скачиваю и проверяю обновление...");
+                    ui.label(tr("Скачиваю и проверяю обновление...", "Downloading and verifying the update..."));
                 }),
                 Upd::Done(v) => card(ui, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(format!("Версия {v} установлена.")).strong());
-                        if ui.add(egui::Button::new(RichText::new("Перезапустить").strong()).fill(BLUE).corner_radius(16)).clicked() {
+                        ui.label(RichText::new(macropilot::trf!("Версия {v} установлена.", "Version {v} installed.")).strong());
+                        if ui.add(egui::Button::new(RichText::new(tr("Перезапустить", "Restart")).strong()).fill(BLUE).corner_radius(16)).clicked() {
                             if let Some(exe) = update::exe_path() {
                                 let _ = std::process::Command::new(exe).spawn();
                             }
@@ -1076,7 +1162,7 @@ impl eframe::App for App {
             }
             ui.add_space(6.0);
             ui.horizontal(|ui| {
-                for (t, label) in [(Tab::Macro, "Макрос"), (Tab::Afk, "Анти-АФК"), (Tab::Click, "Автокликер")] {
+                for (t, label) in [(Tab::Macro, tr("Макрос", "Macro")), (Tab::Afk, tr("Анти-АФК", "Anti-AFK")), (Tab::Click, tr("Автокликер", "Auto clicker"))] {
                     if pill(ui, self.tab == t, label).clicked() {
                         self.tab = t;
                     }
@@ -1085,90 +1171,90 @@ impl eframe::App for App {
             ui.add_space(6.0);
             ui.add_enabled_ui(!busy, |ui| match self.tab {
                 Tab::Afk => card(ui, |ui| {
-                    ui.label(RichText::new("Анти-АФК").size(18.0).strong());
-                    ui.label("Раз в случайный промежуток нажимает клавишу и (или) двигает мышь, чтобы игра и система не считали вас ушедшим.");
+                    ui.label(RichText::new(tr("Анти-АФК", "Anti-AFK")).size(18.0).strong());
+                    ui.label(tr("Раз в случайный промежуток нажимает клавишу и (или) двигает мышь, чтобы игра и система не считали вас ушедшим.", "At random intervals presses a key and/or moves the mouse so the game and the system do not consider you away."));
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        ui.label("Клавиша");
+                        ui.label(tr("Клавиша", "Key"));
                         ui.add(egui::TextEdit::singleline(&mut self.afk.key).desired_width(90.0));
                         if capture_button(ui, self.capture.as_ref().is_some_and(|c| c.target == Target::AfkKey)) {
                             toggle_capture(&mut self.capture, Target::AfkKey, false);
                         }
                         if !self.afk.key.trim().is_empty() && parse_key(&self.afk.key).is_err() {
-                            ui.colored_label(ORANGE, "нет такой клавиши");
+                            ui.colored_label(ORANGE, tr("нет такой клавиши", "no such key"));
                         }
                         if self.afk.key.trim().is_empty() {
-                            ui.weak("пусто: только мышь");
+                            ui.weak(tr("пусто: только мышь", "empty: mouse only"));
                         }
                     });
                     ui.horizontal(|ui| {
-                        ui.label("Каждые");
-                        range_edit(ui, &mut self.afk.every, " с");
+                        ui.label(tr("Каждые", "Every"));
+                        range_edit(ui, &mut self.afk.every, tr(" с", " s"));
                     });
                     ui.horizontal(|ui| {
-                        ui.label("Держать");
-                        range_edit(ui, &mut self.afk.hold, " мс");
+                        ui.label(tr("Держать", "Hold"));
+                        range_edit(ui, &mut self.afk.hold, tr(" мс", " ms"));
                     });
                     ui.horizontal(|ui| {
-                        ui.checkbox(&mut self.afk.wiggle, "Двигать мышь");
-                        ui.add_enabled(self.afk.wiggle, egui::DragValue::new(&mut self.afk.wiggle_px).range(1..=200).suffix(" пикс."))
-                            .on_hover_text("Курсор обходит квадрат такого размера и возвращается на место. Клавишу можно не задавать.");
+                        ui.checkbox(&mut self.afk.wiggle, tr("Двигать мышь", "Move the mouse"));
+                        ui.add_enabled(self.afk.wiggle, egui::DragValue::new(&mut self.afk.wiggle_px).range(1..=200).suffix(tr(" пикс.", " px")))
+                            .on_hover_text(tr("Курсор обходит квадрат такого размера и возвращается на место. Клавишу можно не задавать.", "The cursor walks around a square of this size and returns to its place. The key can be left empty."));
                     });
                     ui.add_space(4.0);
-                    ui.weak("В онлайн-играх автоматические нажатия могут нарушать правила и вести к бану. Используйте в одиночных играх и для своих задач.");
+                    ui.weak(tr("В онлайн-играх автоматические нажатия могут нарушать правила и вести к бану. Используйте в одиночных играх и для своих задач.", "In online games automatic key presses can break the rules and lead to a ban. Use it in single-player games and for your own tasks."));
                 }),
                 Tab::Click => card(ui, |ui| {
-                    ui.label(RichText::new("Автокликер").size(18.0).strong());
-                    ui.label("Кликает мышью в том месте, где стоит курсор, пока вы не остановите.");
+                    ui.label(RichText::new(tr("Автокликер", "Auto clicker")).size(18.0).strong());
+                    ui.label(tr("Кликает мышью в том месте, где стоит курсор, пока вы не остановите.", "Clicks the mouse where the cursor stands until you stop it."));
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        ui.label("Кнопка");
-                        for (v, t) in [("left", "левая"), ("right", "правая"), ("middle", "средняя")] {
+                        ui.label(tr("Кнопка", "Button"));
+                        for (v, t) in [("left", tr("левая", "left")), ("right", tr("правая", "right")), ("middle", tr("средняя", "middle"))] {
                             if pill(ui, self.clicker.button == v, t).clicked() {
                                 self.clicker.button = v.to_string();
                             }
                         }
                     });
                     ui.horizontal(|ui| {
-                        ui.label("Пауза между кликами");
-                        range_edit(ui, &mut self.clicker.every, " мс");
+                        ui.label(tr("Пауза между кликами", "Pause between clicks"));
+                        range_edit(ui, &mut self.clicker.every, tr(" мс", " ms"));
                     });
                     ui.horizontal(|ui| {
-                        ui.label("Держать кнопку");
-                        range_edit(ui, &mut self.clicker.hold, " мс");
+                        ui.label(tr("Держать кнопку", "Hold the button"));
+                        range_edit(ui, &mut self.clicker.hold, tr(" мс", " ms"));
                     });
                     ui.add_space(4.0);
-                    ui.weak("Паузу можно задать диапазоном: каждый раз берётся случайное значение из него.");
+                    ui.weak(tr("Паузу можно задать диапазоном: каждый раз берётся случайное значение из него.", "The pause can be a range: a random value from it is taken each time."));
                 }),
                 Tab::Macro => {
                     card(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.label("Название");
+                            ui.label(tr("Название", "Name"));
                             ui.add(egui::TextEdit::singleline(&mut self.name).desired_width(240.0));
-                            ui.label("Кругов");
-                            ui.add(egui::DragValue::new(&mut self.repeat)).on_hover_text("0 = без конца");
+                            ui.label(tr("Кругов", "Rounds"));
+                            ui.add(egui::DragValue::new(&mut self.repeat)).on_hover_text(tr("0 = без конца", "0 = endless"));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if ui.add(egui::Button::new("Новый").corner_radius(16)).clicked() {
-                                    self.name = "Новый макрос".into();
+                                if ui.add(egui::Button::new(tr("Новый", "New")).corner_radius(16)).clicked() {
+                                    self.name = tr("Новый макрос", "New macro").into();
                                     self.repeat = 0;
                                     self.macro_hotkey.clear();
                                     self.rows = vec![Row::new(Kind::Key)];
                                 }
-                                if ui.add(egui::Button::new(RichText::new("Сохранить").strong()).fill(BLUE).corner_radius(16)).clicked() {
+                                if ui.add(egui::Button::new(RichText::new(tr("Сохранить", "Save")).strong()).fill(BLUE).corner_radius(16)).clicked() {
                                     self.save();
                                 }
                             });
                         });
                         ui.horizontal(|ui| {
-                            ui.label("Клавиша запуска");
-                            ui.add(egui::TextEdit::singleline(&mut self.macro_hotkey).hint_text("например f10").desired_width(80.0)).on_hover_text(
-                                "Запускает и останавливает этот макрос из любого окна, пока программа открыта. Не берите клавишу, которую макрос сам нажимает.",
+                            ui.label(tr("Клавиша запуска", "Start key"));
+                            ui.add(egui::TextEdit::singleline(&mut self.macro_hotkey).hint_text(tr("например f10", "e.g. f10")).desired_width(80.0)).on_hover_text(
+                                tr("Запускает и останавливает этот макрос из любого окна, пока программа открыта. Не берите клавишу, которую макрос сам нажимает.", "Starts and stops this macro from any window while the program is open. Do not use a key the macro presses itself."),
                             );
                             if capture_button(ui, self.capture.as_ref().is_some_and(|c| c.target == Target::MacroHotkey)) {
                                 toggle_capture(&mut self.capture, Target::MacroHotkey, false);
                             }
                             if !self.macro_hotkey.trim().is_empty() && parse_key(&self.macro_hotkey).is_err() {
-                                ui.colored_label(ORANGE, "нет такой клавиши");
+                                ui.colored_label(ORANGE, tr("нет такой клавиши", "no such key"));
                             }
                         });
                     });
@@ -1195,17 +1281,17 @@ impl eframe::App for App {
                                                 ui.label(RichText::new(format!("{}", i + 1)).strong().size(16.0).color(BLUE));
                                                 kind_combo(ui, i, row);
                                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                    if ui.add(egui::Button::new("Удалить").corner_radius(14)).clicked() {
+                                                    if ui.add(egui::Button::new(tr("Удалить", "Delete")).corner_radius(14)).clicked() {
                                                         remove = Some(i);
                                                     }
-                                                    if ui.add(egui::Button::new("Копия").corner_radius(14)).on_hover_text("Дублировать шаг").clicked()
+                                                    if ui.add(egui::Button::new(tr("Копия", "Copy")).corner_radius(14)).on_hover_text(tr("Дублировать шаг", "Duplicate the step")).clicked()
                                                     {
                                                         dup = Some(i);
                                                     }
-                                                    if ui.add_enabled(i + 1 < n, egui::Button::new("Ниже").corner_radius(14)).clicked() {
+                                                    if ui.add_enabled(i + 1 < n, egui::Button::new(tr("Ниже", "Down")).corner_radius(14)).clicked() {
                                                         down = Some(i);
                                                     }
-                                                    if ui.add_enabled(i > 0, egui::Button::new("Выше").corner_radius(14)).clicked() {
+                                                    if ui.add_enabled(i > 0, egui::Button::new(tr("Выше", "Up")).corner_radius(14)).clicked() {
                                                         up = Some(i);
                                                     }
                                                 });
@@ -1217,7 +1303,7 @@ impl eframe::App for App {
                         }
                         ui.add_space(4.0);
                         ui.horizontal_wrapped(|ui| {
-                            ui.label("Добавить:");
+                            ui.label(tr("Добавить:", "Add:"));
                             for k in Kind::ALL {
                                 if ui.add(egui::Button::new(k.label()).corner_radius(16)).clicked() {
                                     self.rows.push(Row::new(k));
