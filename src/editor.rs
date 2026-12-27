@@ -32,6 +32,17 @@ impl Kind {
         Kind::WhileColor,
         Kind::FindImage,
     ];
+    /// Название категории: по нему окно выбирает цвет шага.
+    pub fn category(self) -> &'static str {
+        match self {
+            Kind::Key | Kind::Text => "key",
+            Kind::Click | Kind::Move | Kind::MoveTo | Kind::Scroll => "click",
+            Kind::Wait => "wait",
+            Kind::WaitColor | Kind::FindImage => "wait_color",
+            Kind::IfColor | Kind::WhileColor => "if_color",
+        }
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Kind::Key => tr("Клавиша", "Key"),

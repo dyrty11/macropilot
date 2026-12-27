@@ -116,3 +116,19 @@ pub fn hide_main_window() {
         unsafe { ShowWindow(hwnd, SW_HIDE) };
     }
 }
+
+/// Акцентный цвет Windows (`RRGGBB`), если он задан у пользователя.
+pub fn accent_color() -> Option<(u8, u8, u8)> {
+    let mut key: HKEY = std::ptr::null_mut();
+    let rc = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, wide(r"Software\Microsoft\Windows\DWM").as_ptr(), 0, KEY_READ, &mut key) };
+    if rc != 0 {
+        return None;
+    }
+    let mut data: u32 = 0;
+    let mut size = 4u32;
+    let rc =
+        unsafe { RegQueryValueExW(key, wide("AccentColor").as_ptr(), std::ptr::null(), std::ptr::null_mut(), &mut data as *mut u32 as *mut u8, &mut size) };
+    unsafe { RegCloseKey(key) };
+    // Значение хранится как 0xAABBGGRR.
+    (rc == 0 && size == 4).then_some(((data & 0xff) as u8, ((data >> 8) & 0xff) as u8, ((data >> 16) & 0xff) as u8))
+}
