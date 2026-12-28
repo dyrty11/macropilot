@@ -1,3 +1,5 @@
+use crate::fx::{self, Metric};
+use crate::icons::Icon;
 use crate::theme;
 use crate::tray::{self, Tray};
 use eframe::egui::{self, Color32, RichText};
@@ -27,7 +29,7 @@ pub fn run() -> eframe::Result {
     let first = settings::load(&settings::default_path());
     macropilot::i18n::set_en(macropilot::i18n::resolve(&first.language));
     let to_tray = first.to_tray;
-    let mut viewport = egui::ViewportBuilder::default().with_inner_size([980.0, 640.0]).with_min_inner_size([900.0, 520.0]).with_title("MacroPilot");
+    let mut viewport = egui::ViewportBuilder::default().with_inner_size([1040.0, 780.0]).with_min_inner_size([920.0, 640.0]).with_title("MacroPilot");
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/logo.png")) {
         viewport = viewport.with_icon(icon);
     }
@@ -119,6 +121,12 @@ struct App {
     tray: Option<Tray>,
     autostart: bool,
     elevated: bool,
+    act: fx::Series,
+    live: fx::Series,
+    rate: f32,
+    rate_n: u64,
+    rate_t: std::time::Instant,
+    run_start: Option<std::time::Instant>,
     upd: Arc<Mutex<Upd>>,
     hub: Arc<Mutex<Hub>>,
     hotkeys: Hotkeys,
@@ -160,6 +168,12 @@ impl App {
             tray: None,
             autostart: sys_win::autostart_enabled(),
             elevated: sys_win::is_elevated(),
+            act: fx::Series::new(),
+            live: fx::Series::new(),
+            rate: 0.0,
+            rate_n: 0,
+            rate_t: std::time::Instant::now(),
+            run_start: None,
             upd: Arc::new(Mutex::new(Upd::Checking)),
             dir,
             saved,
@@ -803,6 +817,18 @@ fn color_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
     }
 }
 
+fn kind_icon(k: Kind) -> Icon {
+    match k {
+        Kind::Key | Kind::Text => Icon::Keyboard,
+        Kind::Click | Kind::Move | Kind::MoveTo | Kind::Scroll => Icon::Cursor,
+        Kind::Wait => Icon::Clock,
+        Kind::WaitColor => Icon::Target,
+        Kind::FindImage => Icon::Image,
+        Kind::IfColor => Icon::Branch,
+        Kind::WhileColor => Icon::Loop,
+    }
+}
+
 fn pill(ui: &mut egui::Ui, on: bool, text: &str) -> egui::Response {
     let p = theme::cur();
     if on {
@@ -882,6 +908,122 @@ impl eframe::App for App {
             };
             self.error = false;
         }
+
+        // Скорость действий и время работы для карточек.
+        if self.rate_t.elapsed().as_secs_f32() >= 0.5 {
+            let now = steps_done.saturating_sub(self.rate_n) as f32 / self.rate_t.elapsed().as_secs_f32();
+            self.rate = if running { self.rate * 0.5 + now * 0.5 } else { 0.0 };
+            self.rate_n = steps_done;
+            self.rate_t = std::time::Instant::now();
+        }
+        let recording = matches!(self.mode, Mode::Rec(_));
+        if running && countdown == 0 {
+            self.run_start.get_or_insert_with(std::time::Instant::now);
+        } else if !running {
+            self.run_start = None;
+        }
+        self.act.tick(if running && countdown == 0 { self.rate } else { 0.0 });
+        self.live.tick(if running || recording { 1.0 } else { 0.0 });
+        let pal = theme::cur();
+
+        // Верх: навигация значками и ряд карточек с живыми графиками.
+        egui::Panel::top("nav").frame(egui::Frame::new().fill(pal.bg).inner_margin(egui::Margin { left: 14, right: 14, top: 8, bottom: 2 })).show(ui, |ui| {
+            fx::nav(
+                ui,
+                &mut self.tab,
+                &[
+                    (Tab::Macro, Icon::Keyboard, tr("Макрос", "Macro")),
+                    (Tab::Afk, Icon::Moon, tr("Анти-АФК", "Anti-AFK")),
+                    (Tab::Click, Icon::Cursor, tr("Автокликер", "Auto clicker")),
+                ],
+            );
+        });
+        let elapsed = self.run_start.map(|t| t.elapsed().as_secs()).unwrap_or(0);
+        let (state, state_sub) = if running && countdown > 0 {
+            (tr("Старт", "Starting"), macropilot::trf!("через {countdown} с", "in {countdown} s"))
+        } else if running {
+            (tr("Работает", "Running"), self.name.clone())
+        } else if recording {
+            (tr("Запись", "Recording"), self.stop_key.to_uppercase())
+        } else {
+            (tr("Готов", "Ready"), self.name.clone())
+        };
+        let steps_shown = fx::anim(&ctx, "steps", steps_done as f32).round() as usize;
+        let time_text = if elapsed >= 3600 {
+            format!("{}:{:02}:{:02}", elapsed / 3600, elapsed / 60 % 60, elapsed % 60)
+        } else {
+            format!("{}:{:02}", elapsed / 60, elapsed % 60)
+        };
+        let rate_max = (self.act.max() * 1.25).max(1.0);
+        let n_rows = self.rows.len();
+        let rounds = if self.repeat == 0 { "∞".to_string() } else { self.repeat.to_string() };
+        egui::Panel::top("band").frame(egui::Frame::new().fill(pal.bg).inner_margin(egui::Margin { left: 14, right: 14, top: 6, bottom: 10 })).show(ui, |ui| {
+            fx::band(
+                ui,
+                96.0,
+                &[
+                    Metric {
+                        label: tr("Состояние", "State"),
+                        color: theme::category("key"),
+                        big: state.to_string(),
+                        unit: String::new(),
+                        sub: state_sub,
+                        scale: String::new(),
+                        series: Some((&self.live, 1.0)),
+                    },
+                    Metric {
+                        label: tr("Действия", "Actions"),
+                        color: theme::category("click"),
+                        big: steps_shown.to_string(),
+                        unit: String::new(),
+                        sub: macropilot::trf!("{:.1} в секунду", "{:.1} per second", self.rate),
+                        scale: macropilot::trf!("до {:.0}/с", "up to {:.0}/s", rate_max),
+                        series: Some((&self.act, rate_max)),
+                    },
+                    Metric {
+                        label: tr("Время работы", "Run time"),
+                        color: theme::category("wait_color"),
+                        big: time_text,
+                        unit: String::new(),
+                        sub: if self.minutes > 0 {
+                            macropilot::trf!("стоп через {} мин", "stops after {} min", self.minutes)
+                        } else {
+                            tr("без ограничения", "no limit").to_string()
+                        },
+                        scale: String::new(),
+                        series: None,
+                    },
+                    Metric {
+                        label: tr("Макрос", "Macro"),
+                        color: theme::category("if_color"),
+                        big: n_rows.to_string(),
+                        unit: tr("шагов", "steps").to_string(),
+                        sub: macropilot::trf!("кругов: {rounds}", "rounds: {rounds}"),
+                        scale: String::new(),
+                        series: None,
+                    },
+                ],
+            );
+        });
+
+        // Строка состояния внизу.
+        egui::Panel::bottom("status").frame(egui::Frame::new().fill(pal.side).inner_margin(egui::Margin::symmetric(14, 5))).show(ui, |ui| {
+            ui.horizontal(|ui| {
+                let dim = |t: String| RichText::new(t).size(12.0).color(theme::cur().muted);
+                ui.label(dim(format!("v{}", update::VERSION)));
+                ui.label(dim(macropilot::trf!("Старт {}", "Start {}", self.start_key.to_uppercase())));
+                ui.label(dim(macropilot::trf!("Аварийный стоп {}", "Emergency stop {}", self.stop_key.to_uppercase())));
+                ui.label(dim(macropilot::trf!("Макросов: {}", "Macros: {}", self.saved.len())));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let (txt, col) = if self.elevated {
+                        (tr("Администратор", "Administrator"), theme::cur().accent)
+                    } else {
+                        (tr("Без прав администратора", "Not elevated"), theme::cur().muted)
+                    };
+                    ui.label(RichText::new(txt).size(12.0).color(col));
+                });
+            });
+        });
 
         // Нижняя панель: кнопки управления и настройки запуска.
         egui::Panel::bottom("bar")
@@ -1111,8 +1253,7 @@ impl eframe::App for App {
                 _ => {}
             }
             ui.add_space(6.0);
-            theme::pivot(ui, &mut self.tab, &[(Tab::Macro, tr("Макрос", "Macro")), (Tab::Afk, tr("Анти-АФК", "Anti-AFK")), (Tab::Click, tr("Автокликер", "Auto clicker"))]);
-            ui.add_space(10.0);
+            fx::enter(ui, self.tab as u64);
             ui.add_enabled_ui(!busy, |ui| match self.tab {
                 Tab::Afk => card(ui, |ui| {
                     ui.label(RichText::new(tr("Анти-АФК", "Anti-AFK")).size(18.0).strong());
@@ -1225,7 +1366,8 @@ impl eframe::App for App {
                                         .show(ui, |ui| {
                                             ui.set_width(ui.available_width());
                                             ui.horizontal(|ui| {
-                                                ui.label(RichText::new(format!("{}", i + 1)).strong().size(16.0).color(cat));
+                                                fx::tile(ui, kind_icon(row.kind), cat, 28.0);
+                                                ui.label(RichText::new(format!("{}", i + 1)).size(15.0).color(theme::cur().muted));
                                                 kind_combo(ui, i, row);
                                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                                     if ui.add(egui::Button::new(tr("Удалить", "Delete"))).clicked() {

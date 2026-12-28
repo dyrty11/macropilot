@@ -244,34 +244,3 @@ pub fn list_row(ui: &mut egui::Ui, selected: bool, label: &str, width: f32) -> e
     ui.painter().galley(rect.left_center() + egui::vec2(12.0, -galley.size().y / 2.0), galley, p.text);
     resp
 }
-
-/// Вкладки с подчёркиванием, которое плавно переезжает на выбранную.
-pub fn pivot<T: PartialEq + Copy>(ui: &mut egui::Ui, current: &mut T, items: &[(T, &str)]) {
-    let p = cur();
-    let mut selected_rect = None;
-    let mut clicked = None;
-    ui.horizontal(|ui| {
-        for (value, label) in items {
-            let on = *current == *value;
-            let text = egui::RichText::new(*label).size(15.0).color(if on { p.text } else { p.muted });
-            let resp = ui.add(egui::Label::new(if on { text.strong() } else { text }).sense(egui::Sense::click()));
-            ui.add_space(12.0);
-            if on {
-                selected_rect = Some(resp.rect);
-            }
-            if resp.clicked() {
-                clicked = Some(*value);
-            }
-        }
-    });
-    if let Some(v) = clicked {
-        *current = v;
-    }
-    if let Some(r) = selected_rect {
-        let id = ui.scope_id().with("pivot");
-        let x0 = ui.ctx().animate_value_with_time(id.with("x0"), r.left(), 0.15);
-        let x1 = ui.ctx().animate_value_with_time(id.with("x1"), r.right(), 0.15);
-        let y = r.bottom() + 4.0;
-        ui.painter().rect_filled(egui::Rect::from_min_max(egui::pos2(x0, y), egui::pos2(x1, y + 3.0)), 2, p.accent);
-    }
-}

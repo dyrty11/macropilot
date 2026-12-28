@@ -3,6 +3,10 @@
 #[cfg(any(windows, feature = "typecheck"))]
 mod app;
 #[cfg(any(windows, feature = "typecheck"))]
+mod fx;
+#[cfg(any(windows, feature = "typecheck"))]
+mod icons;
+#[cfg(any(windows, feature = "typecheck"))]
 mod theme;
 #[cfg(any(windows, feature = "typecheck"))]
 mod tray;
