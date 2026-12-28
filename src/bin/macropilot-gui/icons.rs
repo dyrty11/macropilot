@@ -19,6 +19,22 @@ pub enum Icon {
     Pulse,
     Timer,
     List,
+    Search,
+    Copy,
+    Pie,
+    Funnel,
+    Database,
+    File,
+    Sheet,
+    Archive,
+    Code,
+    Folder,
+    Download,
+    Shield,
+    Check,
+    Cross,
+    Trash,
+    Package,
 }
 
 /// Рисует значок в квадрате со стороной `size` вокруг `c`. Контур 1.5 px при размере 18.
@@ -105,6 +121,85 @@ pub fn draw(p: &Painter, icon: Icon, c: Pos2, size: f32, color: Color32) {
             circle(0.0, 1.5, 6.5);
             line((0.0, 1.5), (0.0, -2.2));
             line((-2.5, -7.5), (2.5, -7.5));
+        }
+        Icon::Search => {
+            circle(-1.5, -1.5, 5.5);
+            p.line_segment([pt(2.5, 2.5), pt(7.5, 7.5)], Stroke::new((2.0 * k).max(1.2), color));
+        }
+        Icon::Copy => {
+            rrect(-3.0, -3.0, 7.5, 7.5, 1.8);
+            p.add(Shape::line(vec![pt(-6.5, 3.5), pt(-6.5, -6.5), pt(3.5, -6.5)], st));
+        }
+        Icon::Pie => {
+            circle(0.0, 0.0, 7.0);
+            line((0.0, 0.0), (0.0, -7.0));
+            line((0.0, 0.0), (6.0, 3.5));
+        }
+        Icon::Funnel => {
+            p.add(Shape::closed_line(vec![pt(-7.5, -6.5), pt(7.5, -6.5), pt(1.5, 0.5), pt(1.5, 7.0), pt(-1.5, 5.5), pt(-1.5, 0.5)], st));
+        }
+        Icon::Database => {
+            arc(0.0, -4.5, 6.5, 180.0, 360.0);
+            arc(0.0, -4.5, 6.5, 0.0, 180.0);
+            line((-6.5, -4.5), (-6.5, 5.0));
+            line((6.5, -4.5), (6.5, 5.0));
+            arc(0.0, 5.0, 6.5, 0.0, 180.0);
+            arc(0.0, 0.2, 6.5, 0.0, 180.0);
+        }
+        Icon::File => {
+            p.add(Shape::closed_line(vec![pt(-5.0, -8.0), pt(2.0, -8.0), pt(6.0, -4.0), pt(6.0, 8.0), pt(-5.0, 8.0)], st));
+            p.add(Shape::line(vec![pt(2.0, -8.0), pt(2.0, -4.0), pt(6.0, -4.0)], st));
+            line((-2.0, 1.0), (3.0, 1.0));
+            line((-2.0, 4.5), (3.0, 4.5));
+        }
+        Icon::Sheet => {
+            rrect(-7.0, -6.5, 7.0, 6.5, 1.5);
+            line((-7.0, -2.0), (7.0, -2.0));
+            line((-7.0, 2.5), (7.0, 2.5));
+            line((-1.0, -6.5), (-1.0, 6.5));
+        }
+        Icon::Archive => {
+            rrect(-7.0, -7.0, 7.0, 7.0, 1.5);
+            for y in [-4.0, -1.0, 2.0] {
+                line((0.0, y), (0.0, y + 1.2));
+            }
+            rrect(-2.0, 3.0, 2.0, 7.0, 1.0);
+        }
+        Icon::Code => {
+            p.add(Shape::line(vec![pt(-3.0, -5.0), pt(-8.0, 0.0), pt(-3.0, 5.0)], st));
+            p.add(Shape::line(vec![pt(3.0, -5.0), pt(8.0, 0.0), pt(3.0, 5.0)], st));
+        }
+        Icon::Folder => {
+            p.add(Shape::closed_line(vec![pt(-8.0, -5.5), pt(-2.5, -5.5), pt(-0.5, -3.0), pt(8.0, -3.0), pt(8.0, 6.0), pt(-8.0, 6.0)], st));
+        }
+        Icon::Download => {
+            line((0.0, -8.0), (0.0, 3.5));
+            p.add(Shape::line(vec![pt(-4.5, -1.0), pt(0.0, 4.0), pt(4.5, -1.0)], st));
+            p.add(Shape::line(vec![pt(-7.5, 5.0), pt(-7.5, 8.0), pt(7.5, 8.0), pt(7.5, 5.0)], st));
+        }
+        Icon::Shield => {
+            p.add(Shape::closed_line(vec![pt(0.0, -8.5), pt(7.0, -5.5), pt(7.0, 1.0), pt(0.0, 8.5), pt(-7.0, 1.0), pt(-7.0, -5.5)], st));
+            p.add(Shape::line(vec![pt(-3.0, 0.0), pt(-0.8, 2.5), pt(3.5, -2.5)], st));
+        }
+        Icon::Check => {
+            p.add(Shape::line(vec![pt(-6.5, 0.5), pt(-2.0, 5.0), pt(6.5, -4.5)], Stroke::new((2.0 * k).max(1.2), color)));
+        }
+        Icon::Cross => {
+            let s2 = Stroke::new((2.0 * k).max(1.2), color);
+            p.line_segment([pt(-5.5, -5.5), pt(5.5, 5.5)], s2);
+            p.line_segment([pt(-5.5, 5.5), pt(5.5, -5.5)], s2);
+        }
+        Icon::Trash => {
+            line((-7.0, -5.0), (7.0, -5.0));
+            line((-2.5, -5.0), (-2.5, -7.5));
+            line((2.5, -5.0), (2.5, -7.5));
+            line((-2.5, -7.5), (2.5, -7.5));
+            p.add(Shape::line(vec![pt(-5.5, -2.5), pt(-4.5, 8.0), pt(4.5, 8.0), pt(5.5, -2.5)], st));
+        }
+        Icon::Package => {
+            p.add(Shape::closed_line(vec![pt(0.0, -8.0), pt(7.5, -4.0), pt(7.5, 4.5), pt(0.0, 8.5), pt(-7.5, 4.5), pt(-7.5, -4.0)], st));
+            p.add(Shape::line(vec![pt(-7.5, -4.0), pt(0.0, 0.5), pt(7.5, -4.0)], st));
+            line((0.0, 0.5), (0.0, 8.5));
         }
         Icon::List => {
             for y in [-5.0, 0.0, 5.0] {

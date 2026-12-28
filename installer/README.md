@@ -15,6 +15,7 @@
 - **Удаление** из «Программы и компоненты»: `uninstall.exe` копирует себя во временную папку и удаляет установку, затем стирает себя. Данные в `%APPDATA%` по умолчанию остаются, удалить можно галочкой.
 - **Переход с Inno Setup** (FilePilot): находит прежнюю установку, ставит поверх, убирает старую запись и ярлыки в меню «Пуск».
 - Русский и английский интерфейс (язык системы, кнопка RU/EN).
+- Окно в стиле Argus (как сами программы): шаги сверху значками (Начало, Настройка, Установка, Готово), начальный экран, настройка в две колонки, живые карточки со скоростью при загрузке, светлая и тёмная тема по системе, акцент Windows. `theme.rs`, `fx.rs`, `icons.rs` те же файлы, что в окне MacroPilot (тема читает `PILOT_THEME=light|dark` для снимков).
 - Журнал установки: `%TEMP%\<программа>-setup.log` и `install.log` в папке программы.
 
 ## Флаги
@@ -43,7 +44,7 @@ cargo clippy --features typecheck --all-targets -- -D warnings
 INSTALLER_APP=filepilot INSTALLER_VERSION=0.10.2 INSTALLER_ICON=путь\icon.ico cargo build --release
 ```
 - `INSTALLER_VERSION` задаёт версию по умолчанию (в релизе установщик ставит ту версию, с которой выпущен).
-- Окно на Linux можно посмотреть так же, как окна MacroPilot: Xvfb, заглушки Windows-функций и `PILOT_DEMO=options|existing|changes|working|done|failed|ask|removed`, `PILOT_LANG=en`.
+- Окно на Linux можно посмотреть так же, как окна MacroPilot: Xvfb, заглушки Windows-функций и `PILOT_DEMO=welcome|options|existing|changes|working|done|failed|ask|removed`, `PILOT_LANG=en`.
 - Тест на настоящем архиве: `PILOT_REAL_ZIP=путь.zip cargo test --lib --no-default-features real_filepilot -- --nocapture`.
 - `assets/app.png` это логотип в окне и значок окна. Для FilePilot сборка подменяет его на `assets/icon.png` из репозитория FilePilot.
 
