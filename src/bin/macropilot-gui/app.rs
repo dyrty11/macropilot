@@ -216,7 +216,8 @@ impl App {
                 sha_url: String::new(),
             };
             *app.upd.lock().unwrap() = Upd::Available(rel);
-        } else {
+        } else if std::env::var("MACROPILOT_NO_UPDATE").is_err() {
+            // MACROPILOT_NO_UPDATE нужен для снимков экрана без сети.
             app.check_update(ctx);
         }
         // Для снимков экрана при проверке оформления: MACROPILOT_TAB=afk или click.

@@ -237,11 +237,11 @@ impl Ui {
             }
             "done" => {
                 p.result = Some(Ok(Done {
-                    dir: PathBuf::from(r"C:\Users\me\AppData\Local\Programs\Demo"),
+                    dir: PathBuf::from(r"C:\Users\me\AppData\Local\Programs\MacroPilot"),
                     exe: PathBuf::from("x.exe"),
-                    version: "0.8.0".into(),
+                    version: "0.16.0".into(),
                     files: 212,
-                    warnings: vec!["ярлык на рабочем столе: PowerShell не создал ярлык".into()],
+                    warnings: vec![],
                     sha: Some("e4af269487f4315b21b01bf25c118be9e5e6f4e2d6149bf4e3f1971000f40288".into()),
                     portable: false,
                 }));
