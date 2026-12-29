@@ -27,6 +27,8 @@ pub struct Settings {
     pub record_mouse: bool,
     /// Язык окна: «auto» (по системе), «ru» или «en».
     pub language: String,
+    /// Версия, которую окно уже показывало с «Что нового». Пусто: первая установка.
+    pub last_seen: String,
 }
 
 impl Default for Settings {
@@ -49,6 +51,7 @@ impl Default for Settings {
             to_tray: false,
             record_mouse: false,
             language: "auto".into(),
+            last_seen: String::new(),
         }
     }
 }

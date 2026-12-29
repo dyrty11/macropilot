@@ -39,18 +39,26 @@ pub struct Release {
     pub notes: String,
     pub zip_url: String,
     pub sha_url: String,
+    /// Размер архива в байтах (0, если GitHub не сообщил).
+    pub size: u64,
+    /// Дата выпуска «ГГГГ-ММ-ДД».
+    pub date: String,
 }
 
 #[derive(Deserialize)]
 struct ApiAsset {
     name: String,
     browser_download_url: String,
+    #[serde(default)]
+    size: u64,
 }
 
 #[derive(Deserialize)]
 struct ApiRelease {
     tag_name: String,
     body: Option<String>,
+    #[serde(default)]
+    published_at: Option<String>,
     #[serde(default)]
     assets: Vec<ApiAsset>,
 }
@@ -81,6 +89,8 @@ pub fn parse_release(json: &str) -> Result<Release, String> {
         notes: r.body.unwrap_or_default(),
         zip_url: zip.browser_download_url.clone(),
         sha_url: sha.browser_download_url.clone(),
+        size: zip.size,
+        date: r.published_at.unwrap_or_default().chars().take(10).collect(),
     })
 }
 

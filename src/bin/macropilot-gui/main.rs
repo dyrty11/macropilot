@@ -10,6 +10,7 @@ mod icons;
 mod theme;
 #[cfg(any(windows, feature = "typecheck"))]
 mod tray;
+mod update_ui;
 
 #[cfg(any(windows, feature = "typecheck"))]
 fn main() -> eframe::Result {

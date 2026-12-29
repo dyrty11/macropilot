@@ -48,3 +48,5 @@
 - Проверка на настоящей Windows (владелец проверяет сам; трей, автозапуск и запись видны только там).
 - Условия не по цвету (только `if_color`), перевод консоли `macropilot` на английский, подпись exe.
 - Страница MacroPilot на сайте dyrty11.github.io.
+
+- Окно обновления (0.17.0, по примеру Argus): `src/bin/macropilot-gui/update_ui.rs` (`Dialog`, `show`, `changelog_section`), тот же файл лежит в FilePilot. Затемнение + окно: плашки «Текущая → Новая версия», размер, SHA-256, примечания, кнопки «Установить и перезапустить» / «Позже». «Что нового» после смены версии: `Settings.last_seen`, текст из CHANGELOG.md. Снимки: `MACROPILOT_FAKE_UPDATE=1`, `MACROPILOT_NEWS=1`. `update::Release` теперь с `size` и `date`.

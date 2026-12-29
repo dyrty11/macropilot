@@ -2,6 +2,7 @@ use crate::fx::{self, Metric};
 use crate::icons::Icon;
 use crate::theme;
 use crate::tray::{self, Tray};
+use crate::update_ui;
 use eframe::egui::{self, Color32, RichText};
 use macropilot::editor::{macro_from_rows, rows_from_macro, Kind, Row};
 use macropilot::i18n::tr;
@@ -128,6 +129,14 @@ struct App {
     rate_t: std::time::Instant,
     run_start: Option<std::time::Instant>,
     upd: Arc<Mutex<Upd>>,
+    /// Окно обновления закрыто кнопкой «Позже».
+    later: bool,
+    /// Версия найденного обновления (нужна окну, пока идёт установка).
+    pending: String,
+    last_seen: String,
+    /// «Что нового» после обновления: прежняя версия и текст из CHANGELOG.
+    news: Option<(String, String)>,
+    logo: Option<egui::TextureHandle>,
     hub: Arc<Mutex<Hub>>,
     hotkeys: Hotkeys,
     capture: Option<Capture>,
@@ -175,6 +184,13 @@ impl App {
             rate_t: std::time::Instant::now(),
             run_start: None,
             upd: Arc::new(Mutex::new(Upd::Checking)),
+            later: false,
+            pending: String::new(),
+            last_seen: String::new(),
+            news: None,
+            logo: eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/logo.png")).ok().map(|i| {
+                ctx.load_texture("logo", egui::ColorImage::from_rgba_unmultiplied([i.width as usize, i.height as usize], &i.rgba), egui::TextureOptions::LINEAR)
+            }),
             dir,
             saved,
             name: tr("Новый макрос", "New macro").into(),
@@ -204,6 +220,7 @@ impl App {
         app.minimize_once = std::env::args().any(|a| a == "--minimized") && !loaded.to_tray;
         app.apply_settings(&loaded);
         app.saved_settings = loaded;
+        app.check_news();
         if app.to_tray {
             app.tray = tray::create(app.hub.clone());
         }
@@ -214,6 +231,8 @@ impl App {
                 notes: tr("Что нового: пример текста из журнала изменений.", "What's new: sample text from the changelog.").into(),
                 zip_url: String::new(),
                 sha_url: String::new(),
+                size: 7_340_032,
+                date: "2026-12-29".into(),
             };
             *app.upd.lock().unwrap() = Upd::Available(rel);
         } else if std::env::var("MACROPILOT_NO_UPDATE").is_err() {
@@ -243,6 +262,128 @@ impl App {
         self.hub.lock().unwrap().by_key = by_key;
     }
 
+    /// После обновления показывает «Что нового»; при первой установке просто запоминает версию.
+    fn check_news(&mut self) {
+        let forced = std::env::var("MACROPILOT_NEWS").is_ok();
+        if self.last_seen.is_empty() && !forced {
+            self.last_seen = update::VERSION.into();
+        } else if self.last_seen != update::VERSION || forced {
+            let notes = update_ui::changelog_section(include_str!("../../../CHANGELOG.md"), update::VERSION);
+            let from = if forced { "0.15.0".to_string() } else { self.last_seen.clone() };
+            if !notes.is_empty() {
+                self.news = Some((from, notes));
+            }
+            if !forced {
+                self.last_seen = update::VERSION.into();
+            }
+        }
+    }
+
+    /// Окна обновления и «Что нового» поверх основного окна.
+    fn dialogs(&mut self, ctx: &egui::Context) {
+        use crate::update_ui::{Dialog, Reply};
+        let en = macropilot::i18n::is_en();
+        let upd = self.upd.lock().unwrap().clone();
+        let logo = self.logo.clone();
+        let shown = match &upd {
+            Upd::Available(_) | Upd::Installing | Upd::Done(_) => !self.later,
+            _ => false,
+        };
+        if shown {
+            let (rel, busy, done) = match &upd {
+                Upd::Available(r) => (Some(r.clone()), false, false),
+                Upd::Installing => (None, true, false),
+                Upd::Done(v) => (
+                    Some(Release { version: v.clone(), notes: String::new(), zip_url: String::new(), sha_url: String::new(), size: 0, date: String::new() }),
+                    false,
+                    true,
+                ),
+                _ => (None, false, false),
+            };
+            // Во время установки данные выпуска уже не нужны, но заголовок остаётся: берём версию из последней проверки.
+            let ver = rel.as_ref().map(|r| r.version.clone()).unwrap_or_else(|| self.pending.clone());
+            let mut facts = Vec::new();
+            if let Some(r) = &rel {
+                let size = update_ui::megabytes(r.size, en);
+                if !size.is_empty() && !done {
+                    facts.push((Icon::Download, size, false));
+                }
+                if !done {
+                    facts.push((Icon::Shield, tr("Сумма SHA-256 проверяется", "SHA-256 is verified").to_string(), true));
+                    facts.push((Icon::Code, tr("Источник: GitHub", "Source: GitHub").to_string(), false));
+                }
+            }
+            let notes = rel.as_ref().map(|r| r.notes.clone()).unwrap_or_default();
+            let d = Dialog {
+                icon: logo.as_ref(),
+                title: if done {
+                    macropilot::trf!("MacroPilot {ver} установлен", "MacroPilot {ver} is installed")
+                } else {
+                    macropilot::trf!("MacroPilot {ver} готов", "MacroPilot {ver} is ready")
+                },
+                subtitle: match rel.as_ref().map(|r| r.date.as_str()) {
+                    Some(date) if !date.is_empty() => macropilot::trf!("Стабильная версия · {date}", "Stable release · {date}"),
+                    _ => tr("Стабильная версия", "Stable release").to_string(),
+                },
+                from_label: tr("Текущая версия", "Current version").into(),
+                from: update::VERSION.into(),
+                to_label: tr("Новая версия", "New version").into(),
+                to: ver.clone(),
+                facts,
+                notes: &notes,
+                busy: busy.then(|| tr("Скачиваю и проверяю...", "Downloading and verifying...").to_string()),
+                primary: (!busy).then(|| {
+                    if done {
+                        tr("Перезапустить", "Restart").to_string()
+                    } else {
+                        tr("Установить и перезапустить", "Install and restart").to_string()
+                    }
+                }),
+                secondary: (!busy).then(|| tr("Позже", "Later").to_string()),
+                link: Some(tr("Посмотреть на GitHub", "View on GitHub").to_string()),
+            };
+            match update_ui::show(ctx, &d) {
+                Reply::Primary => {
+                    if done {
+                        if let Some(exe) = update::exe_path() {
+                            let _ = std::process::Command::new(exe).spawn();
+                        }
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    } else if let Some(r) = rel {
+                        self.pending = r.version.clone();
+                        self.install_update(r, ctx);
+                    }
+                }
+                Reply::Secondary => self.later = true,
+                Reply::Link => ctx.open_url(egui::OpenUrl::new_tab(format!("https://github.com/dyrty11/macropilot/releases/tag/v{ver}"))),
+                Reply::None => {}
+            }
+            return;
+        }
+        if let Some((from, notes)) = self.news.clone() {
+            let d = Dialog {
+                icon: logo.as_ref(),
+                title: macropilot::trf!("Что нового в MacroPilot {}", "What's new in MacroPilot {}", update::VERSION),
+                subtitle: tr("Программа обновлена", "The app was updated").to_string(),
+                from_label: tr("До обновления", "Before the update").into(),
+                from: from.clone(),
+                to_label: tr("Текущая версия", "Current version").into(),
+                to: update::VERSION.into(),
+                facts: Vec::new(),
+                notes: &notes,
+                busy: None,
+                primary: Some(tr("Закрыть", "Close").to_string()),
+                secondary: None,
+                link: Some(tr("Посмотреть на GitHub", "View on GitHub").to_string()),
+            };
+            match update_ui::show(ctx, &d) {
+                Reply::Primary => self.news = None,
+                Reply::Link => ctx.open_url(egui::OpenUrl::new_tab(format!("https://github.com/dyrty11/macropilot/releases/tag/v{}", update::VERSION))),
+                _ => {}
+            }
+        }
+    }
+
     fn apply_settings(&mut self, s: &Settings) {
         self.tab = match s.tab.as_str() {
             "afk" => Tab::Afk,
@@ -259,6 +400,7 @@ impl App {
         self.to_tray = s.to_tray;
         self.record_mouse = s.record_mouse;
         self.language = s.language.clone();
+        self.last_seen = s.last_seen.clone();
     }
 
     fn to_settings(&self) -> Settings {
@@ -285,6 +427,7 @@ impl App {
             to_tray: self.to_tray,
             record_mouse: self.record_mouse,
             language: self.language.clone(),
+            last_seen: self.last_seen.clone(),
         }
     }
 
@@ -863,6 +1006,7 @@ impl eframe::App for App {
             sys_win::hide_main_window();
         }
         self.poll_capture(&ctx);
+        self.dialogs(&ctx);
         let start_vk = parse_key(&self.start_key).map(|k| k.vk).unwrap_or(0);
         let stop_vk = parse_key(&self.stop_key).map(|k| k.vk).unwrap_or(0);
         let mut watched: Vec<u16> = self.macro_keys.iter().map(|(vk, _)| *vk).collect();
@@ -1110,6 +1254,18 @@ impl eframe::App for App {
                 Upd::Failed(e) => Some((macropilot::trf!("Обновления: {e}", "Updates: {e}"), true)),
                 _ => None,
             };
+            let reopen = matches!(*self.upd.lock().unwrap(), Upd::Available(_) | Upd::Done(_)) && self.later;
+            if reopen
+                && ui
+                    .add(
+                        egui::Button::new(RichText::new(tr("Установить обновление", "Install the update")).strong().color(theme::cur().on_accent))
+                            .fill(theme::cur().accent)
+                            .corner_radius(12),
+                    )
+                    .clicked()
+            {
+                self.later = false;
+            }
             if let Some((t, bad)) = note {
                 ui.add(egui::Label::new(RichText::new(t).small().color(if bad { theme::cur().warn } else { theme::cur().muted })).wrap());
             }
@@ -1223,36 +1379,6 @@ impl eframe::App for App {
         });
 
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::cur().bg).inner_margin(14.0)).show(ui, |ui| {
-            let upd = self.upd.lock().unwrap().clone();
-            match upd {
-                Upd::Available(rel) => card(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(macropilot::trf!("Доступна версия {}", "Version {} is available", rel.version)).strong().size(16.0));
-                        if ui.add_enabled(!busy, egui::Button::new(RichText::new(tr("Обновить", "Update")).strong()).fill(theme::cur().accent)).clicked() {
-                            self.install_update(rel.clone(), &ctx);
-                        }
-                    });
-                    let notes: String = rel.notes.trim().chars().take(240).collect();
-                    if !notes.is_empty() {
-                        ui.weak(notes);
-                    }
-                }),
-                Upd::Installing => card(ui, |ui| {
-                    ui.label(tr("Скачиваю и проверяю обновление...", "Downloading and verifying the update..."));
-                }),
-                Upd::Done(v) => card(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(macropilot::trf!("Версия {v} установлена.", "Version {v} installed.")).strong());
-                        if ui.add(egui::Button::new(RichText::new(tr("Перезапустить", "Restart")).strong()).fill(theme::cur().accent)).clicked() {
-                            if let Some(exe) = update::exe_path() {
-                                let _ = std::process::Command::new(exe).spawn();
-                            }
-                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                        }
-                    });
-                }),
-                _ => {}
-            }
             ui.add_space(6.0);
             fx::enter(ui, self.tab as u64);
             ui.add_enabled_ui(!busy, |ui| match self.tab {
