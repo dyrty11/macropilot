@@ -62,6 +62,10 @@ struct Ui {
     remove_log: Shared<Vec<String>>,
     frames: u32,
     speed_s: Series,
+    /// Малое окно тихой установки.
+    mini: bool,
+    /// Когда установка закончилась (для автозакрытия малого окна).
+    finished_at: Option<Instant>,
 }
 
 pub fn main() -> eframe::Result {
@@ -82,11 +86,10 @@ pub fn main() -> eframe::Result {
         std::process::exit(if ok { 0 } else { 1 });
     }
 
-    let mut viewport = egui::ViewportBuilder::default()
-        .with_inner_size([780.0, 620.0])
-        .with_resizable(false)
-        .with_decorations(false)
-        .with_title(format!("{} Setup", app.name));
+    // Тихая установка (/SILENT, обновление изнутри программы): маленькое окно, как «Обновление Argus…».
+    let size = if cli.silent || std::env::var("PILOT_DEMO").as_deref() == Ok("mini") { [470.0, 150.0] } else { [780.0, 620.0] };
+    let mut viewport =
+        egui::ViewportBuilder::default().with_inner_size(size).with_resizable(false).with_decorations(false).with_title(format!("{} Setup", app.name));
     if let Ok(icon) = eframe::icon_data::from_png_bytes(include_bytes!("../assets/app.png")) {
         viewport = viewport.with_icon(icon);
     }
@@ -168,6 +171,7 @@ impl Ui {
         };
         let dir = cli.dir.clone().or_else(|| existing.as_ref().map(|e| e.0.clone())).unwrap_or_else(|| plan::default_dir(app));
         let prev = plan::read_manifest(&dir);
+        let cli_silent = cli.silent || demo.as_deref() == Some("mini");
         let mut u = Ui {
             app,
             lang,
@@ -193,6 +197,8 @@ impl Ui {
             remove_log: Arc::new(Mutex::new(Vec::new())),
             frames: 0,
             speed_s: Series::new(),
+            mini: cli_silent,
+            finished_at: None,
             demo,
             cli,
         };
@@ -226,7 +232,7 @@ impl Ui {
     fn demo_page(&mut self, d: &str) {
         let mut p = self.progress.lock().unwrap();
         match d {
-            "working" => {
+            "working" | "mini" => {
                 p.stage = Some(Stage::Download);
                 p.frac = 0.3;
                 p.got = 14_200_000;
@@ -1091,6 +1097,93 @@ impl Ui {
     }
 }
 
+impl Ui {
+    /// Малое окно тихой установки: значок, «Обновление X…», тонкая полоса и строка о ходе.
+    fn mini_ui(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let p = cur();
+        ctx.request_repaint_after(std::time::Duration::from_millis(33));
+        let (stage, frac, got, total, result) = {
+            let g = self.progress.lock().unwrap();
+            (g.stage, g.frac, g.got, g.total, g.result.as_ref().map(|r| r.as_ref().map(|_| ()).map_err(|f| (f.msg.clone(), f.rolled_back))))
+        };
+        let updating = self.existing.is_some();
+        let name = self.app.name;
+        let title = match (&result, updating) {
+            (Some(Ok(())), true) => format!("{} {name}", self.t("Обновлено:", "Updated:")),
+            (Some(Ok(())), false) => format!("{} {name}", self.t("Установлено:", "Installed:")),
+            (Some(Err(_)), _) => format!("{} {name}", self.t("Не удалось установить", "Could not install")),
+            (None, true) => format!("{} {name}…", self.t("Обновление", "Updating")),
+            (None, false) => format!("{} {name}…", self.t("Установка", "Installing")),
+        };
+        let line = match (&result, stage) {
+            (Some(Ok(())), _) => self.t("Готово", "Done").to_string(),
+            (Some(Err((msg, rolled))), _) => {
+                format!("{}{}", msg, if *rolled { self.t(" Прежняя версия возвращена.", " The previous version was restored.") } else { "" })
+            }
+            (None, Some(Stage::Download)) => match total {
+                Some(t) => format!("{} {} / {}", self.t("Скачиваю", "Downloading"), size(self.lang, got), size(self.lang, t)),
+                None => format!("{} {}", self.t("Скачиваю", "Downloading"), size(self.lang, got)),
+            },
+            (None, Some(Stage::Verify)) => self.t("Проверяю контрольную сумму SHA-256", "Verifying the SHA-256 checksum").to_string(),
+            (None, Some(Stage::Close)) => self.t("Закрываю программу", "Closing the app").to_string(),
+            (None, Some(Stage::Extract)) => self.t("Распаковываю файлы", "Extracting files").to_string(),
+            (None, Some(Stage::Swap)) => self.t("Заменяю файлы", "Replacing files").to_string(),
+            (None, Some(Stage::System | Stage::Done)) => self.t("Обновляю ярлыки и записи системы", "Updating shortcuts and system entries").to_string(),
+            (None, None) => self.t("Готовлюсь", "Getting ready").to_string(),
+        };
+        if matches!(result, Some(Ok(()))) {
+            let t0 = *self.finished_at.get_or_insert_with(Instant::now);
+            if t0.elapsed().as_millis() > 900 {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+        let failed = matches!(result, Some(Err(_)));
+        let running = result.is_none();
+        let shown = if matches!(result, Some(Ok(()))) { 1.0 } else { frac };
+        egui::CentralPanel::default().frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::symmetric(22, 16))).show(ui, |ui| {
+            // окно без рамки: перетаскивается за любое место
+            let drag = ui.interact(ui.max_rect(), egui::Id::NULL.with("mini-drag"), Sense::drag());
+            if drag.drag_started() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            }
+            ui.horizontal(|ui| {
+                if let Some(logo) = &self.logo {
+                    ui.add(egui::Image::new(logo).fit_to_exact_size(egui::vec2(32.0, 32.0)).corner_radius(6));
+                }
+                ui.add_space(4.0);
+                ui.label(RichText::new(title).size(16.0).color(p.text));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if running && ui.add(egui::Button::new(RichText::new(self.t("Отмена", "Cancel")).size(12.0).color(p.muted)).frame(false)).clicked() {
+                        self.stop.store(true, Ordering::Relaxed);
+                    }
+                });
+            });
+            ui.add_space(12.0);
+            let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 6.0), Sense::hover());
+            ui.painter().rect_filled(r, 3, p.control);
+            let w = (r.width() * fx::anim(&ctx, "mini-bar", shown.clamp(0.0, 1.0))).max(if running { 8.0 } else { 0.0 });
+            let fill = if failed { p.warn } else { p.accent };
+            ui.painter().rect_filled(egui::Rect::from_min_size(r.min, egui::vec2(w, r.height())), 3, fill);
+            ui.add_space(10.0);
+            ui.add(egui::Label::new(RichText::new(line).size(12.5).color(if failed { p.warn } else { p.muted })).wrap());
+            if failed {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui.link(self.t("Журнал", "Log")).clicked() {
+                        winsys::open_in_shell(&worker::log_path(self.app));
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add(theme::primary(self.t("Закрыть", "Close"))).clicked() {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                        }
+                    });
+                });
+            }
+        });
+    }
+}
+
 impl eframe::App for Ui {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         let c = cur().bg;
@@ -1104,6 +1197,10 @@ impl eframe::App for Ui {
         self.frames += 1;
         if self.frames == 3 {
             winsys::round_window(&format!("{} Setup", self.app.name), [p.stroke.r(), p.stroke.g(), p.stroke.b()]);
+        }
+        if self.mini {
+            self.mini_ui(ui);
+            return;
         }
         let margin = |top: i8, bottom: i8| egui::Margin { left: 22, right: 22, top, bottom };
         egui::Panel::top("title").frame(egui::Frame::new().fill(p.bg).inner_margin(margin(2, 0))).show(ui, |ui| self.titlebar(ui));

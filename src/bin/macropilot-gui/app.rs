@@ -1169,6 +1169,25 @@ impl eframe::App for App {
                         (tr("Без прав администратора", "Not elevated"), theme::cur().muted)
                     };
                     ui.label(RichText::new(txt).size(12.0).color(col));
+                    let pending = match &*self.upd.lock().unwrap() {
+                        Upd::Available(r) if self.later => Some(macropilot::trf!("Установить {}", "Install {}", r.version)),
+                        Upd::Done(_) if self.later => Some(tr("Перезапустить для обновления", "Restart to update").to_string()),
+                        _ => None,
+                    };
+                    if let Some(t) = pending {
+                        let p = theme::cur();
+                        if ui
+                            .add(
+                                egui::Button::new(RichText::new(t).size(12.0).strong().color(p.accent))
+                                    .fill(p.accent_soft)
+                                    .stroke(egui::Stroke::NONE)
+                                    .corner_radius(10),
+                            )
+                            .clicked()
+                        {
+                            self.later = false;
+                        }
+                    }
                 });
             });
         });
@@ -1257,18 +1276,6 @@ impl eframe::App for App {
                 Upd::Failed(e) => Some((macropilot::trf!("Обновления: {e}", "Updates: {e}"), true)),
                 _ => None,
             };
-            let reopen = matches!(*self.upd.lock().unwrap(), Upd::Available(_) | Upd::Done(_)) && self.later;
-            if reopen
-                && ui
-                    .add(
-                        egui::Button::new(RichText::new(tr("Установить обновление", "Install the update")).strong().color(theme::cur().on_accent))
-                            .fill(theme::cur().accent)
-                            .corner_radius(12),
-                    )
-                    .clicked()
-            {
-                self.later = false;
-            }
             if let Some((t, bad)) = note {
                 ui.add(egui::Label::new(RichText::new(t).small().color(if bad { theme::cur().warn } else { theme::cur().muted })).wrap());
             }
