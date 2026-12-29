@@ -22,6 +22,8 @@ pub struct Dialog<'a> {
     pub busy: Option<String>,
     pub primary: Option<String>,
     pub secondary: Option<String>,
+    /// Третья кнопка слева от «Позже» (например, «Пропустить версию»).
+    pub tertiary: Option<String>,
     pub link: Option<String>,
 }
 
@@ -30,6 +32,7 @@ pub enum Reply {
     None,
     Primary,
     Secondary,
+    Tertiary,
     Link,
 }
 
@@ -97,15 +100,16 @@ pub fn show(ctx: &egui::Context, d: &Dialog) -> Reply {
             ui.add_space(8.0);
             ui.separator();
             ui.add_space(4.0);
-            let notes_h = (ui.available_height() - 64.0).max(80.0);
+            let notes_h = (ui.available_height() - 92.0).max(80.0);
             egui::ScrollArea::vertical().max_height(notes_h).auto_shrink([false, false]).show(ui, |ui| notes(ui, d.notes));
             ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                if let Some(l) = &d.link {
-                    if ui.link(l).clicked() {
-                        reply = Reply::Link;
-                    }
+            if let Some(l) = &d.link {
+                if ui.link(l).clicked() {
+                    reply = Reply::Link;
                 }
+                ui.add_space(6.0);
+            }
+            ui.horizontal(|ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if let Some(text) = &d.busy {
                         let (r, _) = ui.allocate_exact_size(egui::vec2(150.0, 6.0), Sense::hover());
@@ -133,6 +137,11 @@ pub fn show(ctx: &egui::Context, d: &Dialog) -> Reply {
                     if let Some(text) = &d.secondary {
                         if ui.add(egui::Button::new(text).min_size(egui::vec2(90.0, 34.0))).clicked() {
                             reply = Reply::Secondary;
+                        }
+                    }
+                    if let Some(text) = &d.tertiary {
+                        if ui.add(egui::Button::new(text).min_size(egui::vec2(90.0, 34.0))).clicked() {
+                            reply = Reply::Tertiary;
                         }
                     }
                 });
@@ -181,6 +190,7 @@ fn notes(ui: &mut egui::Ui, text: &str) {
 }
 
 /// Раздел `## версия` из текста CHANGELOG.md.
+#[allow(dead_code)]
 pub fn changelog_section(text: &str, version: &str) -> String {
     let head = format!("## {version}");
     let mut out = Vec::new();

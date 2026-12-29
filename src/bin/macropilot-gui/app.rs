@@ -340,6 +340,7 @@ impl App {
                     }
                 }),
                 secondary: (!busy).then(|| tr("Позже", "Later").to_string()),
+                tertiary: None,
                 link: Some(tr("Посмотреть на GitHub", "View on GitHub").to_string()),
             };
             match update_ui::show(ctx, &d) {
@@ -355,6 +356,7 @@ impl App {
                     }
                 }
                 Reply::Secondary => self.later = true,
+                Reply::Tertiary => {}
                 Reply::Link => ctx.open_url(egui::OpenUrl::new_tab(format!("https://github.com/dyrty11/macropilot/releases/tag/v{ver}"))),
                 Reply::None => {}
             }
@@ -374,6 +376,7 @@ impl App {
                 busy: None,
                 primary: Some(tr("Закрыть", "Close").to_string()),
                 secondary: None,
+                tertiary: None,
                 link: Some(tr("Посмотреть на GitHub", "View on GitHub").to_string()),
             };
             match update_ui::show(ctx, &d) {
