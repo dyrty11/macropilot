@@ -18,10 +18,14 @@ pub fn percent_encode(s: &str) -> String {
 
 /// Адрес страницы новой заявки для репозитория `owner/repo`.
 pub fn issue_url(repo: &str, app: &str, version: &str) -> String {
-    let body = crate::trf!(
-        "**Что случилось**\n\n\n**Как повторить**\n\n\n---\nПрограмма: {app} {version}\nСистема: {}\nЯзык окна: {}\n",
-        "**What happened**\n\n\n**How to reproduce**\n\n\n---\nApp: {app} {version}\nSystem: {}\nWindow language: {}\n",
+    let body = format!(
+        "{}\n\n\n{}\n\n\n---\n{}: {app} {version}\n{}: {}\n{}: {}\n",
+        tr("**Что случилось**", "**What happened**"),
+        tr("**Как повторить**", "**How to reproduce**"),
+        tr("Программа", "App"),
+        tr("Система", "System"),
         if cfg!(windows) { "Windows" } else { std::env::consts::OS },
+        tr("Язык окна", "Window language"),
         tr("русский", "English")
     );
     let title = format!("[{version}] ");
