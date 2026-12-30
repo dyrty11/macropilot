@@ -1260,28 +1260,27 @@ impl eframe::App for App {
         egui::Panel::left("saved").resizable(false).exact_size(250.0).frame(egui::Frame::new().fill(theme::cur().side).inner_margin(14.0)).show(ui, |ui| {
             ui.label(RichText::new("MacroPilot").size(20.0).strong());
             ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(macropilot::trf!("Версия {}", "Version {}", update::VERSION)).weak());
+            ui.label(RichText::new(macropilot::trf!("Версия {}", "Version {}", update::VERSION)).weak());
+            ui.add_space(6.0);
+            egui::CollapsingHeader::new(tr("Программа", "Program")).show(ui, |ui| {
                 let checking = matches!(*self.upd.lock().unwrap(), Upd::Checking | Upd::Installing);
                 if ui
-                    .add_enabled(!checking, egui::Button::new(tr("Проверить", "Check")).corner_radius(12))
+                    .add_enabled(!checking, egui::Button::new(tr("Проверить обновления", "Check for updates")))
                     .on_hover_text(tr("Спросить GitHub, есть ли новая версия", "Ask GitHub whether there is a new version"))
                     .clicked()
                 {
                     self.check_update(&ctx);
                 }
-            });
-            let note = match &*self.upd.lock().unwrap() {
-                Upd::Checking => Some((tr("Проверяю обновления...", "Checking for updates...").to_string(), false)),
-                Upd::Latest => Some((tr("Это последняя версия.", "This is the latest version.").to_string(), false)),
-                Upd::Failed(e) => Some((macropilot::trf!("Обновления: {e}", "Updates: {e}"), true)),
-                _ => None,
-            };
-            if let Some((t, bad)) = note {
-                ui.add(egui::Label::new(RichText::new(t).small().color(if bad { theme::cur().warn } else { theme::cur().muted })).wrap());
-            }
-            ui.add_space(6.0);
-            egui::CollapsingHeader::new(tr("Программа", "Program")).show(ui, |ui| {
+                let note = match &*self.upd.lock().unwrap() {
+                    Upd::Checking => Some((tr("Проверяю обновления...", "Checking for updates...").to_string(), false)),
+                    Upd::Latest => Some((tr("Это последняя версия.", "This is the latest version.").to_string(), false)),
+                    Upd::Failed(e) => Some((macropilot::trf!("Обновления: {e}", "Updates: {e}"), true)),
+                    _ => None,
+                };
+                if let Some((t, bad)) = note {
+                    ui.add(egui::Label::new(RichText::new(t).small().color(if bad { theme::cur().warn } else { theme::cur().muted })).wrap());
+                }
+                ui.add_space(6.0);
                 ui.horizontal(|ui| {
                     ui.label(tr("Язык", "Language"));
                     let shown = match self.language.as_str() {
