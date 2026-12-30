@@ -20,7 +20,7 @@ pub struct RunSession {
 }
 
 impl RunSession {
-    pub fn start(m: Macro, delay_secs: u64, stop_vk: u16, window: Option<String>, limit_secs: u64) -> RunSession {
+    pub fn start(m: Macro, delay_secs: u64, stop_vk: u16, window: Option<String>, limit_secs: u64, notify: Option<String>) -> RunSession {
         let stop = Stop::new();
         let countdown = Arc::new(AtomicU64::new(delay_secs));
         let progress = Arc::new(Progress::default());
@@ -37,6 +37,11 @@ impl RunSession {
             let mut rng = fastrand::Rng::new();
             let r = run_progress(&m, &mut WinInput { window }, &s, &mut rng, &p);
             s.trigger(); // остановить следящий поток
+            if let Some(name) = notify {
+                if let Some((title, body)) = crate::runner::finish_note(&name, &r) {
+                    crate::sys_win::notify(&title, &body);
+                }
+            }
             r
         });
         RunSession { stop, countdown, progress, handle }
@@ -62,6 +67,8 @@ pub struct Hub {
     pub delay: u64,
     pub window: Option<String>,
     pub limit_secs: u64,
+    /// Показывать уведомление Windows, когда макрос закончил сам.
+    pub notify: bool,
     /// Итог последнего завершившегося запуска, для строки состояния.
     pub finished: Option<Result<Report, String>>,
 }
@@ -83,7 +90,8 @@ impl Hub {
     pub fn launch(&mut self, m: Macro) -> Result<(), String> {
         m.validate()?;
         self.finished = None;
-        self.run = Some(RunSession::start(m, self.delay, self.stop_vk, self.window.clone(), self.limit_secs));
+        let note = self.notify.then(|| m.name.clone());
+        self.run = Some(RunSession::start(m, self.delay, self.stop_vk, self.window.clone(), self.limit_secs, note));
         Ok(())
     }
 

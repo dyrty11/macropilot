@@ -1,7 +1,7 @@
 //! Выполнение макроса. Само нажатие делает `Input`, поэтому логику можно проверять без Windows.
 
-use crate::keys::{parse_button, parse_combo, Button, Key};
-use crate::model::{color_close, parse_rgb, Action, IfColor, Macro, Ms, Step, WhileColor};
+use crate::keys::{parse_button, parse_combo, parse_key, Button, Key};
+use crate::model::{color_close, parse_rgb, Action, IfColor, IfCond, Macro, Ms, Step, WhileColor};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -26,6 +26,14 @@ pub trait Input {
     /// Весь экран (x, y, ширина, высота); при нескольких мониторах начало может быть отрицательным.
     fn screen_rect(&mut self) -> Option<[i32; 4]> {
         None
+    }
+    /// Заголовок активного окна (для условия «если окно»). Пусто, если узнать нельзя.
+    fn window_title(&mut self) -> String {
+        String::new()
+    }
+    /// Нажата ли клавиша прямо сейчас (для условия «если клавиша»).
+    fn key_down(&mut self, _key: Key) -> bool {
+        false
     }
     /// Можно ли сейчас нажимать. Если макрос привязан к окну игры, а активно другое окно, возвращает false.
     fn active(&mut self) -> bool {
@@ -129,6 +137,7 @@ pub fn run_progress<I: Input>(m: &Macro, input: &mut I, stop: &Stop, rng: &mut f
     m.validate()?;
     let mut guard = Guard { input, keys: HashSet::new(), buttons: HashSet::new() };
     let mut report = Report::default();
+    let started = Instant::now();
     loop {
         // (шаг, сколько шагов пропустить на нём): ветка «иначе» после выполненной ветки «то»
         let mut jumps: Vec<(usize, usize)> = Vec::new();
@@ -156,6 +165,23 @@ pub fn run_progress<I: Input>(m: &Macro, input: &mut I, stop: &Stop, rng: &mut f
             progress.current.store(idx, Ordering::Relaxed);
             if let Some(c) = &step.if_color {
                 let Some(matched) = check_color(c, &mut guard, stop) else {
+                    report.stopped = true;
+                    return Ok(report);
+                };
+                report.steps += 1;
+                progress.steps.store(report.steps, Ordering::Relaxed);
+                if matched {
+                    if c.otherwise > 0 {
+                        jumps.push((idx + 1 + c.then, c.otherwise));
+                    }
+                    idx += 1;
+                } else {
+                    idx += 1 + c.then;
+                }
+                continue;
+            }
+            if let Some(c) = &step.if_cond {
+                let Some(matched) = check_cond(c, &mut guard, stop, started) else {
                     report.stopped = true;
                     return Ok(report);
                 };
@@ -202,6 +228,34 @@ pub fn run_progress<I: Input>(m: &Macro, input: &mut I, stop: &Stop, rng: &mut f
             return Ok(report);
         }
     }
+}
+
+/// Текст уведомления о конце макроса: (заголовок, текст). `None`, если останавливал сам человек.
+pub fn finish_note(name: &str, r: &Result<Report, String>) -> Option<(String, String)> {
+    let title = if name.trim().is_empty() { "MacroPilot".to_string() } else { format!("MacroPilot: {}", name.trim()) };
+    match r {
+        Ok(rep) if rep.stopped => None,
+        Ok(rep) => Some((
+            title,
+            crate::trf!("Макрос закончил работу: кругов {}, действий {}.", "The macro has finished: rounds {}, actions {}.", rep.rounds, rep.steps),
+        )),
+        Err(e) => Some((title, crate::trf!("Макрос остановился с ошибкой: {e}", "The macro stopped with an error: {e}"))),
+    }
+}
+
+/// Проверка условия по окну, клавише или времени. Окно и время не ждут нужного окна: они сами про него спрашивают.
+fn check_cond<I: Input>(c: &IfCond, g: &mut Guard<I>, stop: &Stop, started: Instant) -> Option<bool> {
+    if stop.is_set() {
+        return None;
+    }
+    let found = if let Some(w) = &c.window {
+        g.input.window_title().to_lowercase().contains(&w.trim().to_lowercase())
+    } else if let Some(k) = &c.key {
+        g.input.key_down(parse_key(k).ok()?)
+    } else {
+        started.elapsed() >= Duration::from_secs(c.after.unwrap_or(0))
+    };
+    Some(found != c.absent)
 }
 
 fn check_while<I: Input>(c: &WhileColor, g: &mut Guard<I>, stop: &Stop) -> Option<bool> {
@@ -284,7 +338,7 @@ fn do_step<I: Input>(step: &Step, g: &mut Guard<I>, stop: &Stop, rng: &mut fastr
                     return Ok(false);
                 }
             }
-            Action::IfColor(_) | Action::WhileColor(_) => {}
+            Action::IfColor(_) | Action::IfCond(_) | Action::WhileColor(_) => {}
             Action::FindImage(f) => {
                 let tpl = crate::image::from_parts(f.image.w, f.image.h, &f.image.data)?;
                 let tol = f.tol.unwrap_or(16);
@@ -641,6 +695,78 @@ mod tests {
             {"key":"c"},{"key":"d"}]}"#;
         assert_eq!(pressed((255, 0, 0), nested), "ad");
         assert_eq!(pressed((0, 0, 0), nested), "cd");
+    }
+
+    /// Вход с заданным окном и зажатой клавишей для условий «если окно» и «если клавиша».
+    struct World {
+        title: String,
+        down: Option<u16>,
+        log: Vec<String>,
+    }
+    impl Input for World {
+        fn key(&mut self, k: Key, down: bool) {
+            self.log.push(format!("key {:x} {}", k.vk, down));
+        }
+        fn button(&mut self, _: Button, _: bool) {}
+        fn move_by(&mut self, _: i32, _: i32) {}
+        fn move_to(&mut self, _: i32, _: i32) {}
+        fn scroll(&mut self, _: i32) {}
+        fn window_title(&mut self) -> String {
+            self.title.clone()
+        }
+        fn key_down(&mut self, k: Key) -> bool {
+            self.down == Some(k.vk)
+        }
+    }
+
+    fn world_pressed(title: &str, down: Option<u16>, json: &str) -> String {
+        let m = Macro::from_json(json).unwrap();
+        let mut w = World { title: title.into(), down, log: vec![] };
+        run(&m, &mut w, &Stop::new(), &mut fastrand::Rng::with_seed(1)).unwrap();
+        w.log
+            .iter()
+            .filter(|l| l.ends_with("true"))
+            .map(|l| char::from_u32(u32::from_str_radix(l.split(' ').nth(1).unwrap(), 16).unwrap()).unwrap().to_ascii_lowercase())
+            .collect()
+    }
+
+    #[test]
+    fn if_cond_window_key_time() {
+        let win = r#"{"repeat":1,"steps":[{"if_cond":{"window":"chrome","then":1,"else":1}},{"key":"a"},{"key":"b"},{"key":"c"}]}"#;
+        assert_eq!(world_pressed("Новая вкладка - Google Chrome", None, win), "ac");
+        assert_eq!(world_pressed("Блокнот", None, win), "bc");
+        let not_win = r#"{"repeat":1,"steps":[{"if_cond":{"window":"CHROME","absent":true,"then":1}},{"key":"a"},{"key":"c"}]}"#;
+        assert_eq!(world_pressed("Блокнот", None, not_win), "ac");
+        assert_eq!(world_pressed("Chrome", None, not_win), "c");
+        // клавиша: A = 0x41
+        let key = r#"{"repeat":1,"steps":[{"if_cond":{"key":"a","then":1,"else":1}},{"key":"x"},{"key":"y"}]}"#;
+        assert_eq!(world_pressed("", Some(0x41), key), "x");
+        assert_eq!(world_pressed("", None, key), "y");
+        // время: ноль секунд уже прошло, час ещё нет
+        let zero = r#"{"repeat":1,"steps":[{"if_cond":{"after":0,"then":1,"else":1}},{"key":"p"},{"key":"q"}]}"#;
+        assert_eq!(world_pressed("", None, zero), "p");
+        let hour = r#"{"repeat":1,"steps":[{"if_cond":{"after":3600,"then":1,"else":1}},{"key":"p"},{"key":"q"}]}"#;
+        assert_eq!(world_pressed("", None, hour), "q");
+    }
+
+    #[test]
+    fn finish_note_text() {
+        let done = Report { rounds: 3, steps: 12, stopped: false };
+        let (t, b) = finish_note("Ферма", &Ok(done)).unwrap();
+        assert_eq!(t, "MacroPilot: Ферма");
+        assert!(b.contains("кругов 3") && b.contains("12"));
+        assert!(finish_note("", &Ok(Report { stopped: true, ..Report::default() })).is_none());
+        assert_eq!(finish_note("", &Err("плохо".into())).unwrap().0, "MacroPilot");
+    }
+
+    #[test]
+    fn if_cond_validation() {
+        assert!(Macro::from_json(r#"{"steps":[{"if_cond":{"then":1}},{"key":"a"}]}"#).is_err());
+        assert!(Macro::from_json(r#"{"steps":[{"if_cond":{"window":"a","key":"b","then":1}},{"key":"a"}]}"#).is_err());
+        assert!(Macro::from_json(r#"{"steps":[{"if_cond":{"window":" ","then":1}},{"key":"a"}]}"#).is_err());
+        assert!(Macro::from_json(r#"{"steps":[{"if_cond":{"key":"нетклавиши","then":1}},{"key":"a"}]}"#).is_err());
+        assert!(Macro::from_json(r#"{"steps":[{"if_cond":{"after":5,"then":2}},{"key":"a"}]}"#).is_err());
+        assert!(Macro::from_json(r#"{"steps":[{"if_cond":{"after":5,"then":1}},{"key":"a"}]}"#).is_ok());
     }
 
     fn pressed_after(left: u32, json: &str) -> String {

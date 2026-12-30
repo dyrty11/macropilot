@@ -23,6 +23,8 @@ use std::time::Duration;
 /// Точка, взятая под курсором: (номер шага, x, y, цвет `RRGGBB`).
 static PICKED: Mutex<Option<(usize, i32, i32, String)>> = Mutex::new(None);
 /// Образец, снятый кнопкой «Взять образец»: номер шага и картинка.
+/// Название окна, снятое кнопкой в шаге «Если окно».
+static PICKED_WIN: Mutex<Option<(usize, String)>> = Mutex::new(None);
 static PICKED_IMG: Mutex<Option<(usize, macropilot::model::ImageSpec)>> = Mutex::new(None);
 
 pub fn run() -> eframe::Result {
@@ -134,6 +136,7 @@ struct App {
     /// Версия найденного обновления (нужна окну, пока идёт установка).
     pending: String,
     last_seen: String,
+    notify: bool,
     /// «Что нового» после обновления: прежняя версия и текст из CHANGELOG.
     news: Option<(String, String)>,
     logo: Option<egui::TextureHandle>,
@@ -188,6 +191,7 @@ impl App {
             later: true,
             pending: String::new(),
             last_seen: String::new(),
+            notify: true,
             news: None,
             logo: eframe::icon_data::from_png_bytes(include_bytes!("../../../assets/logo.png")).ok().map(|i| {
                 ctx.load_texture("logo", egui::ColorImage::from_rgba_unmultiplied([i.width as usize, i.height as usize], &i.rgba), egui::TextureOptions::LINEAR)
@@ -405,6 +409,7 @@ impl App {
         self.record_mouse = s.record_mouse;
         self.language = s.language.clone();
         self.last_seen = s.last_seen.clone();
+        self.notify = s.notify;
     }
 
     fn to_settings(&self) -> Settings {
@@ -432,6 +437,7 @@ impl App {
             record_mouse: self.record_mouse,
             language: self.language.clone(),
             last_seen: self.last_seen.clone(),
+            notify: self.notify,
         }
     }
 
@@ -556,6 +562,7 @@ impl App {
         hub.delay = self.delay;
         hub.window = (!self.window.trim().is_empty()).then(|| self.window.trim().to_string());
         hub.limit_secs = self.minutes * 60;
+        hub.notify = self.notify;
     }
 
     fn start_current(&mut self) {
@@ -592,6 +599,11 @@ impl App {
                 let (w, h) = (spec.w, spec.h);
                 r.image = Some(spec);
                 self.say(macropilot::trf!("Образец снят: {w}x{h} пикселей.", "Sample captured: {w}x{h} pixels."), false);
+            }
+        }
+        if let Some((i, title)) = PICKED_WIN.lock().unwrap().take() {
+            if let Some(r) = self.rows.get_mut(i).filter(|r| r.kind == Kind::IfCond) {
+                r.text = title;
             }
         }
         let Some((i, x, y, color)) = PICKED.lock().unwrap().take() else { return };
@@ -672,6 +684,50 @@ impl App {
                 self.say(macropilot::trf!("Сохранено: {n}", "Saved: {n}"), false);
             }
             Err(e) => self.say(e, true),
+        }
+    }
+
+    /// Сохраняет открытый макрос файлом на рабочий стол (или в папку макросов, если стола не видно).
+    fn export_file(&mut self) {
+        let dir = store::desktop_dir().unwrap_or_else(|| self.dir.clone());
+        match store::save(&dir, &self.name, &self.current_macro()) {
+            Ok(n) => {
+                let path = dir.join(format!("{n}.json"));
+                let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn();
+                self.say(macropilot::trf!("Файл сохранён: {}", "File saved: {}", path.display()), false);
+            }
+            Err(e) => self.say(e, true),
+        }
+    }
+
+    /// Принимает чужие макросы: перетащенные файлы и вставленный текст (Ctrl+V). Свои макросы не затирает.
+    fn take_imports(&mut self, ctx: &egui::Context) {
+        let (files, pasted) = ctx.input(|i| {
+            let files: Vec<std::path::PathBuf> = i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect();
+            let pasted = i.events.iter().find_map(|e| match e {
+                egui::Event::Paste(t) if t.trim_start().starts_with('{') && t.contains("\"steps\"") => Some(t.clone()),
+                _ => None,
+            });
+            (files, pasted)
+        });
+        let mut last = None;
+        for f in
+            files.iter().filter(|f| f.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("json") || e.eq_ignore_ascii_case("txt")))
+        {
+            last = Some(store::import_file(&self.dir, f));
+        }
+        if let Some(t) = pasted.filter(|_| !ctx.egui_wants_keyboard_input()) {
+            last = Some(store::import_text(&self.dir, tr("Макрос из буфера", "Macro from clipboard"), &t));
+        }
+        match last {
+            Some(Ok((name, _))) => {
+                self.saved = store::list(&self.dir);
+                self.refresh_macro_keys();
+                self.open(&name);
+                self.say(macropilot::trf!("Принят макрос «{name}»: он сохранён и открыт.", "Macro “{name}” received: it is saved and open."), false);
+            }
+            Some(Err(e)) => self.say(e, true),
+            None => {}
         }
     }
 
@@ -792,6 +848,7 @@ fn row_edit(ui: &mut egui::Ui, i: usize, row: &mut Row, cap: &mut Option<Capture
         }
         Kind::WaitColor => color_edit(ui, i, row),
         Kind::IfColor => if_edit(ui, i, row),
+        Kind::IfCond => cond_edit(ui, i, row, cap),
         Kind::WhileColor => while_edit(ui, i, row),
         Kind::FindImage => find_edit(ui, i, row),
     }
@@ -853,6 +910,61 @@ fn if_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
         "Эти шаги идут сразу за шагами «то» и выполняются, если цвет не совпал. Условия можно вкладывать.",
         "These steps follow the “then” steps and run when the color did not match. Conditions can be nested.",
     ));
+}
+
+fn cond_edit(ui: &mut egui::Ui, i: usize, row: &mut Row, cap: &mut Option<Capture>) {
+    egui::ComboBox::from_id_salt(("cond", i))
+        .width(120.0)
+        .selected_text(match row.cond {
+            0 => tr("окно", "window"),
+            1 => tr("клавиша", "key"),
+            _ => tr("время", "time"),
+        })
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut row.cond, 0, tr("окно", "window"));
+            ui.selectable_value(&mut row.cond, 1, tr("клавиша", "key"));
+            ui.selectable_value(&mut row.cond, 2, tr("время", "time"));
+        });
+    match row.cond {
+        0 => {
+            ui.add(egui::TextEdit::singleline(&mut row.text).desired_width(200.0).hint_text(tr("часть названия окна", "part of the window title")));
+            if ui
+                .button(tr("Взять окно", "Take window"))
+                .on_hover_text(tr(
+                    "Переключитесь на нужное окно: через 3 секунды возьму его название.",
+                    "Switch to the window you need: its title is read in 3 seconds.",
+                ))
+                .clicked()
+            {
+                let ctx = ui.ctx().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_secs(3));
+                    *PICKED_WIN.lock().unwrap() = Some((i, active_window_title()));
+                    ctx.request_repaint();
+                });
+            }
+            ui.checkbox(&mut row.absent, tr("если окно не такое", "if it is another window"));
+        }
+        1 => {
+            ui.add(egui::TextEdit::singleline(&mut row.key).desired_width(120.0).hint_text(tr("w или ctrl", "w or ctrl")));
+            if capture_button(ui, cap.as_ref().is_some_and(|c| c.target == Target::Row(i))) {
+                toggle_capture(cap, Target::Row(i), true);
+            }
+            if parse_key(&row.key).is_err() {
+                ui.colored_label(theme::cur().warn, tr("нет такой клавиши", "no such key"));
+            }
+            ui.checkbox(&mut row.absent, tr("если не нажата", "if not pressed"));
+        }
+        _ => {
+            ui.label(tr("с начала макроса прошло, с", "since the macro started, s"));
+            ui.add(egui::DragValue::new(&mut row.timeout).range(0..=86400));
+            ui.checkbox(&mut row.absent, tr("если ещё не прошло", "if not yet"));
+        }
+    }
+    ui.label(tr("то: шагов", "then: steps"));
+    ui.add(egui::DragValue::new(&mut row.then).range(1..=500));
+    ui.label(tr("иначе: шагов", "else: steps"));
+    ui.add(egui::DragValue::new(&mut row.otherwise).range(0..=500));
 }
 
 fn while_edit(ui: &mut egui::Ui, i: usize, row: &mut Row) {
@@ -972,7 +1084,7 @@ fn kind_icon(k: Kind) -> Icon {
         Kind::Wait => Icon::Clock,
         Kind::WaitColor => Icon::Target,
         Kind::FindImage => Icon::Image,
-        Kind::IfColor => Icon::Branch,
+        Kind::IfColor | Kind::IfCond => Icon::Branch,
         Kind::WhileColor => Icon::Loop,
     }
 }
@@ -999,6 +1111,7 @@ impl eframe::App for App {
         theme::sync(&ctx);
         self.apply_picked();
         self.poll();
+        self.take_imports(&ctx);
         self.sync_hub();
         self.persist_settings();
         if self.minimize_once {
@@ -1271,6 +1384,16 @@ impl eframe::App for App {
                 {
                     self.check_update(&ctx);
                 }
+                if ui
+                    .button(tr("Сообщить о проблеме", "Report a problem"))
+                    .on_hover_text(tr(
+                        "Откроет страницу GitHub с уже заполненной версией и системой",
+                        "Opens a GitHub page with the version and system filled in",
+                    ))
+                    .clicked()
+                {
+                    ctx.open_url(egui::OpenUrl::new_tab(macropilot::report::issue_url("dyrty11/macropilot", "MacroPilot", update::VERSION)));
+                }
                 let note = match &*self.upd.lock().unwrap() {
                     Upd::Checking => Some((tr("Проверяю обновления...", "Checking for updates...").to_string(), false)),
                     Upd::Latest => Some((tr("Это последняя версия.", "This is the latest version.").to_string(), false)),
@@ -1309,6 +1432,10 @@ impl eframe::App for App {
                         }
                     }
                 }
+                ui.checkbox(&mut self.notify, tr("Уведомление, когда макрос закончил", "Notify when a macro finishes")).on_hover_text(tr(
+                    "Окно Windows в углу экрана, если макрос закончил сам (не вы остановили).",
+                    "A Windows pop-up in the screen corner when a macro ends by itself (not stopped by you).",
+                ));
                 if ui
                     .checkbox(&mut self.to_tray, tr("Прятать в трей при закрытии", "Hide to tray on close"))
                     .on_hover_text(tr(
@@ -1466,6 +1593,30 @@ impl eframe::App for App {
                                     self.save();
                                 }
                             });
+                        });
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(tr("Поделиться", "Share"));
+                            if ui
+                                .button(tr("Копировать макрос", "Copy macro"))
+                                .on_hover_text(tr("Кладёт макрос в буфер одним текстом: отправьте другу, он нажмёт Ctrl+V в окне MacroPilot", "Puts the macro in the clipboard as text: send it to a friend, they press Ctrl+V in the MacroPilot window"))
+                                .clicked()
+                            {
+                                match store::export_text(&self.current_macro()) {
+                                    Ok(t) => {
+                                        ctx.copy_text(t);
+                                        self.say(tr("Макрос скопирован в буфер.", "Macro copied to the clipboard."), false);
+                                    }
+                                    Err(e) => self.say(e, true),
+                                }
+                            }
+                            if ui
+                                .button(tr("Файл на рабочий стол", "File to desktop"))
+                                .on_hover_text(tr("Сохраняет макрос файлом .json. Чтобы принять чужой файл, перетащите его в это окно", "Saves the macro as a .json file. To take someone else's file, drag it into this window"))
+                                .clicked()
+                            {
+                                self.export_file();
+                            }
+                            ui.weak(tr("Принять чужой: перетащите файл в окно или нажмите Ctrl+V", "Take someone else's: drag a file into the window or press Ctrl+V"));
                         });
                         ui.horizontal(|ui| {
                             ui.label(tr("Клавиша запуска", "Start key"));

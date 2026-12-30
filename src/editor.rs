@@ -1,7 +1,7 @@
 //! Строка редактора: удобное для окна представление шага макроса.
 
 use crate::i18n::tr;
-use crate::model::{ColorWait, FindImage, IfColor, ImageSpec, Macro, Ms, Step, WhileColor};
+use crate::model::{ColorWait, FindImage, IfColor, IfCond, ImageSpec, Macro, Ms, Step, WhileColor};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -14,12 +14,13 @@ pub enum Kind {
     Wait,
     WaitColor,
     IfColor,
+    IfCond,
     WhileColor,
     FindImage,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 11] = [
+    pub const ALL: [Kind; 12] = [
         Kind::Key,
         Kind::Text,
         Kind::Click,
@@ -29,6 +30,7 @@ impl Kind {
         Kind::Wait,
         Kind::WaitColor,
         Kind::IfColor,
+        Kind::IfCond,
         Kind::WhileColor,
         Kind::FindImage,
     ];
@@ -39,7 +41,7 @@ impl Kind {
             Kind::Click | Kind::Move | Kind::MoveTo | Kind::Scroll => "click",
             Kind::Wait => "wait",
             Kind::WaitColor | Kind::FindImage => "wait_color",
-            Kind::IfColor | Kind::WhileColor => "if_color",
+            Kind::IfColor | Kind::IfCond | Kind::WhileColor => "if_color",
         }
     }
 
@@ -54,6 +56,7 @@ impl Kind {
             Kind::Wait => tr("Пауза", "Pause"),
             Kind::WaitColor => tr("Ждать цвет", "Wait for color"),
             Kind::IfColor => tr("Если цвет", "If color"),
+            Kind::IfCond => tr("Если окно, клавиша, время", "If window, key, time"),
             Kind::WhileColor => tr("Пока цвет", "While color"),
             Kind::FindImage => tr("Найти картинку", "Find image"),
         }
@@ -101,6 +104,8 @@ pub struct Row {
     pub region: Option<[i32; 4]>,
     /// «Найти картинку»: сторона квадрата для кнопки «Взять образец».
     pub size: u32,
+    /// «Если окно, клавиша, время»: что проверять (0 окно, 1 клавиша, 2 время). Окно лежит в `text`, клавиша в `key`, секунды в `timeout`.
+    pub cond: u8,
 }
 
 impl Row {
@@ -108,7 +113,7 @@ impl Row {
         Row {
             kind,
             key: "space".into(),
-            text: "привет".into(),
+            text: if kind == Kind::IfCond { String::new() } else { "привет".into() },
             button: "left".into(),
             x: 0,
             y: 0,
@@ -119,7 +124,7 @@ impl Row {
             every: 50,
             color: "ffffff".into(),
             tol: 10,
-            timeout: 0,
+            timeout: if kind == Kind::IfCond { 60 } else { 0 },
             gone: false,
             stop_on_timeout: false,
             then: 1,
@@ -130,6 +135,7 @@ impl Row {
             click: "left".into(),
             region: None,
             size: 32,
+            cond: if kind == Kind::IfCond { 2 } else { 0 },
         }
     }
 
@@ -179,6 +185,22 @@ impl Row {
                 r.y = c.y;
                 r.color = c.color.trim().trim_start_matches('#').to_lowercase();
                 r.tol = c.tol.unwrap_or(10);
+                r.then = c.then;
+                r.otherwise = c.otherwise;
+                r.absent = c.absent;
+            }
+            crate::model::Action::IfCond(c) => {
+                r.kind = Kind::IfCond;
+                if let Some(w) = c.window {
+                    r.cond = 0;
+                    r.text = w;
+                } else if let Some(k) = c.key {
+                    r.cond = 1;
+                    r.key = k;
+                } else {
+                    r.cond = 2;
+                    r.timeout = c.after.unwrap_or(0);
+                }
                 r.then = c.then;
                 r.otherwise = c.otherwise;
                 r.absent = c.absent;
@@ -236,6 +258,16 @@ impl Row {
                     y: self.y,
                     color: self.color.trim().trim_start_matches('#').to_lowercase(),
                     tol: (self.tol != 10).then_some(self.tol),
+                    then: self.then,
+                    otherwise: self.otherwise,
+                    absent: self.absent,
+                })
+            }
+            Kind::IfCond => {
+                s.if_cond = Some(IfCond {
+                    window: (self.cond == 0).then(|| self.text.trim().to_string()),
+                    key: (self.cond == 1).then(|| self.key.trim().to_string()),
+                    after: (self.cond == 2).then_some(self.timeout),
                     then: self.then,
                     otherwise: self.otherwise,
                     absent: self.absent,
@@ -315,7 +347,7 @@ pub fn depths(rows: &[Row]) -> Vec<usize> {
         }
         out.push(ends.len());
         let span = match r.kind {
-            Kind::IfColor => r.then + r.otherwise,
+            Kind::IfColor | Kind::IfCond => r.then + r.otherwise,
             Kind::WhileColor => r.then,
             _ => 0,
         };
@@ -379,6 +411,39 @@ mod tests {
         assert_eq!(depths(&rows), vec![0, 1, 2, 2, 1, 0]);
         let r = rows_from_macro(&macro_from_rows("t", 1, "", &rows)).unwrap();
         assert_eq!(r, rows);
+    }
+
+    #[test]
+    fn cond_row_roundtrip() {
+        for (cond, text, key, timeout) in [(0u8, "Chrome", "space", 60u64), (1, "", "ctrl", 60), (2, "", "space", 90)] {
+            let mut r = Row::new(Kind::IfCond);
+            r.cond = cond;
+            r.text = text.into();
+            r.key = key.into();
+            r.timeout = timeout;
+            r.then = 2;
+            r.otherwise = 1;
+            r.absent = cond == 1;
+            let back = Row::from_step(&r.to_step()).unwrap();
+            assert_eq!((back.cond, back.then, back.otherwise, back.absent), (cond, 2, 1, cond == 1));
+            match cond {
+                0 => assert_eq!(back.text, "Chrome"),
+                1 => assert_eq!(back.key, "ctrl"),
+                _ => assert_eq!(back.timeout, 90),
+            }
+        }
+        assert_eq!(
+            depths(&[
+                {
+                    let mut c = Row::new(Kind::IfCond);
+                    c.then = 1;
+                    c
+                },
+                Row::new(Kind::Key),
+                Row::new(Kind::Key)
+            ]),
+            vec![0, 1, 0]
+        );
     }
 
     #[test]

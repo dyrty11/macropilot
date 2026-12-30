@@ -117,6 +117,26 @@ pub fn hide_main_window() {
     }
 }
 
+/// Всплывающее уведомление Windows (тост). Делает PowerShell: свои значки и права программе не нужны.
+/// Текст идёт через переменные окружения, а не в команде, поэтому кавычки и спецзнаки ничего не ломают.
+pub fn notify(title: &str, body: &str) {
+    const SCRIPT: &str = "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; \
+$t = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); \
+$n = $t.GetElementsByTagName('text'); \
+$n.Item(0).AppendChild($t.CreateTextNode($env:MP_TITLE)) | Out-Null; \
+$n.Item(1).AppendChild($t.CreateTextNode($env:MP_BODY)) | Out-Null; \
+$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe'; \
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($t))";
+    let mut cmd = std::process::Command::new("powershell.exe");
+    cmd.args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", SCRIPT]).env("MP_TITLE", title).env("MP_BODY", body);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let _ = cmd.spawn().map(|mut c| std::thread::spawn(move || c.wait()));
+}
+
 /// Акцентный цвет Windows (`RRGGBB`), если он задан у пользователя.
 pub fn accent_color() -> Option<(u8, u8, u8)> {
     let mut key: HKEY = std::ptr::null_mut();

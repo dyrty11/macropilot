@@ -29,6 +29,8 @@ pub struct Settings {
     pub language: String,
     /// Версия, которую окно уже показывало с «Что нового». Пусто: первая установка.
     pub last_seen: String,
+    /// Уведомление Windows, когда макрос закончил работу сам.
+    pub notify: bool,
 }
 
 impl Default for Settings {
@@ -52,6 +54,7 @@ impl Default for Settings {
             record_mouse: false,
             language: "auto".into(),
             last_seen: String::new(),
+            notify: true,
         }
     }
 }

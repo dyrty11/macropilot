@@ -128,6 +128,30 @@ pub struct IfColor {
     pub absent: bool,
 }
 
+/// Условие не по цвету: «если окно такое-то», «если нажата клавиша», «если прошло столько-то секунд с начала макроса».
+/// Задаётся ровно одно из `window`, `key`, `after`. Ветви, как у `if_color`, идут следующими шагами: сначала `then` штук, затем `else` штук.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct IfCond {
+    /// Заголовок активного окна содержит этот текст (без учёта регистра).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<String>,
+    /// Эта клавиша сейчас нажата.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// С начала запуска макроса прошло не меньше стольких секунд.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<u64>,
+    /// Сколько следующих шагов выполнить, если условие верно.
+    pub then: usize,
+    /// Сколько шагов за ними выполнить, если неверно.
+    #[serde(default, rename = "else", skip_serializing_if = "is_zero")]
+    pub otherwise: usize,
+    /// Обратное условие: «если окно не такое», «если клавиша не нажата», «если ещё не прошло».
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub absent: bool,
+}
+
 /// Цикл «пока цвет»: пока цвет совпадает (или, с `absent`, пока его нет), выполнять следующие `body` шагов.
 /// Условие проверяется перед каждым проходом. Чтобы не зациклиться, можно задать `max` проходов; остановка стоп-клавишей работает всегда.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq)]
@@ -153,6 +177,9 @@ pub struct WhileColor {
 /// Где кончается блок, который открывает шаг (не включая); `None`, если шаг не открывает блок.
 fn block_end(i: usize, s: &Step) -> Option<usize> {
     if let Some(c) = &s.if_color {
+        return Some(i + 1 + c.then + c.otherwise);
+    }
+    if let Some(c) = &s.if_cond {
         return Some(i + 1 + c.then + c.otherwise);
     }
     s.while_color.as_ref().map(|c| i + 1 + c.body)
@@ -211,6 +238,9 @@ pub struct Step {
     /// Условие по цвету пикселя (ветки идут следующими шагами).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub if_color: Option<IfColor>,
+    /// Условие по окну, клавише или времени (ветки идут следующими шагами).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub if_cond: Option<IfCond>,
     /// Цикл по цвету пикселя (тело идёт следующими шагами).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub while_color: Option<WhileColor>,
@@ -239,6 +269,7 @@ pub enum Action {
     Wait(Ms),
     WaitColor(ColorWait),
     IfColor(IfColor),
+    IfCond(IfCond),
     WhileColor(WhileColor),
     FindImage(FindImage),
 }
@@ -273,6 +304,9 @@ impl Step {
         if let Some(c) = &self.if_color {
             found.push(Action::IfColor(c.clone()));
         }
+        if let Some(c) = &self.if_cond {
+            found.push(Action::IfCond(c.clone()));
+        }
         if let Some(c) = &self.while_color {
             found.push(Action::WhileColor(c.clone()));
         }
@@ -282,8 +316,8 @@ impl Step {
         match found.len() {
             1 => Ok(found.remove(0)),
             0 => Err(tr(
-                "в шаге нет действия (key, type, click, move, move_to, scroll, wait, wait_color, if_color, while_color или find_image)",
-                "the step has no action (key, type, click, move, move_to, scroll, wait, wait_color, if_color, while_color or find_image)",
+                "в шаге нет действия (key, type, click, move, move_to, scroll, wait, wait_color, if_color, if_cond, while_color или find_image)",
+                "the step has no action (key, type, click, move, move_to, scroll, wait, wait_color, if_color, if_cond, while_color or find_image)",
             )
             .into()),
             _ => Err(tr("в шаге больше одного действия, разделите на два шага", "the step has more than one action, split it into two steps").into()),
@@ -346,6 +380,38 @@ impl Macro {
                 }
                 Action::IfColor(c) => {
                     parse_rgb(&c.color).map_err(|e| crate::trf!("шаг {n}: {e}", "step {n}: {e}"))?;
+                    if c.then == 0 {
+                        return Err(crate::trf!(
+                            "шаг {n}: в условии должен быть хотя бы один шаг «то»",
+                            "step {n}: the condition needs at least one “then” step"
+                        ));
+                    }
+                    if i + 1 + c.then + c.otherwise > self.steps.len() {
+                        return Err(crate::trf!(
+                            "шаг {n}: после условия нет столько шагов ({} + {})",
+                            "step {n}: there are not that many steps after the condition ({} + {})",
+                            c.then,
+                            c.otherwise
+                        ));
+                    }
+                    if s.times.is_some() {
+                        return Err(crate::trf!("шаг {n}: у условия нет повторов (times)", "step {n}: the condition has no repeats (times)"));
+                    }
+                }
+                Action::IfCond(c) => {
+                    let set = c.window.is_some() as u8 + c.key.is_some() as u8 + c.after.is_some() as u8;
+                    if set != 1 {
+                        return Err(crate::trf!(
+                            "шаг {n}: в условии нужно задать ровно одно из window, key, after",
+                            "step {n}: the condition needs exactly one of window, key, after"
+                        ));
+                    }
+                    if c.window.as_deref().is_some_and(|w| w.trim().is_empty()) {
+                        return Err(crate::trf!("шаг {n}: пустое название окна", "step {n}: empty window title"));
+                    }
+                    if let Some(k) = &c.key {
+                        crate::keys::parse_key(k).map_err(|e| crate::trf!("шаг {n}: {e}", "step {n}: {e}"))?;
+                    }
                     if c.then == 0 {
                         return Err(crate::trf!(
                             "шаг {n}: в условии должен быть хотя бы один шаг «то»",

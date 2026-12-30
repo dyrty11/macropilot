@@ -4,6 +4,7 @@ pub mod image;
 pub mod keys;
 pub mod model;
 pub mod record;
+pub mod report;
 pub mod runner;
 pub mod settings;
 pub mod store;

@@ -218,6 +218,14 @@ impl Input for WinInput {
         }
     }
 
+    fn window_title(&mut self) -> String {
+        foreground_title()
+    }
+
+    fn key_down(&mut self, key: Key) -> bool {
+        (unsafe { GetAsyncKeyState(key.vk as i32) }) as u16 & 0x8000 != 0
+    }
+
     fn active(&mut self) -> bool {
         match &self.window {
             None => true,
