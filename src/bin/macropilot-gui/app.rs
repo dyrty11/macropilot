@@ -184,7 +184,8 @@ impl App {
             rate_t: std::time::Instant::now(),
             run_start: None,
             upd: Arc::new(Mutex::new(Upd::Checking)),
-            later: false,
+            // окно обновления открывается по кнопке в строке состояния, а не само
+            later: true,
             pending: String::new(),
             last_seen: String::new(),
             news: None,
