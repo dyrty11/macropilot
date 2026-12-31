@@ -1292,10 +1292,11 @@ impl eframe::App for App {
                         let p = theme::cur();
                         if ui
                             .add(
-                                egui::Button::new(RichText::new(t).size(12.0).strong().color(p.accent))
-                                    .fill(p.accent_soft)
+                                egui::Button::new(RichText::new(t).size(13.0).strong().color(p.on_accent))
+                                    .fill(p.accent)
                                     .stroke(egui::Stroke::NONE)
-                                    .corner_radius(10),
+                                    .corner_radius(10)
+                                    .min_size(egui::vec2(0.0, 24.0)),
                             )
                             .clicked()
                         {
@@ -1371,148 +1372,150 @@ impl eframe::App for App {
 
         // Левая панель: сохранённые макросы.
         egui::Panel::left("saved").resizable(false).exact_size(250.0).frame(egui::Frame::new().fill(theme::cur().side).inner_margin(14.0)).show(ui, |ui| {
-            ui.label(RichText::new("MacroPilot").size(20.0).strong());
-            ui.add_space(4.0);
-            ui.label(RichText::new(macropilot::trf!("Версия {}", "Version {}", update::VERSION)).weak());
-            ui.add_space(6.0);
-            egui::CollapsingHeader::new(tr("Программа", "Program")).show(ui, |ui| {
-                let checking = matches!(*self.upd.lock().unwrap(), Upd::Checking | Upd::Installing);
-                if ui
-                    .add_enabled(!checking, egui::Button::new(tr("Проверить обновления", "Check for updates")))
-                    .on_hover_text(tr("Спросить GitHub, есть ли новая версия", "Ask GitHub whether there is a new version"))
-                    .clicked()
-                {
-                    self.check_update(&ctx);
-                }
-                if ui
-                    .button(tr("Сообщить о проблеме", "Report a problem"))
-                    .on_hover_text(tr(
-                        "Откроет страницу GitHub с уже заполненной версией и системой",
-                        "Opens a GitHub page with the version and system filled in",
-                    ))
-                    .clicked()
-                {
-                    ctx.open_url(egui::OpenUrl::new_tab(macropilot::report::issue_url("dyrty11/macropilot", "MacroPilot", update::VERSION)));
-                }
-                let note = match &*self.upd.lock().unwrap() {
-                    Upd::Checking => Some((tr("Проверяю обновления...", "Checking for updates...").to_string(), false)),
-                    Upd::Latest => Some((tr("Это последняя версия.", "This is the latest version.").to_string(), false)),
-                    Upd::Failed(e) => Some((macropilot::trf!("Обновления: {e}", "Updates: {e}"), true)),
-                    _ => None,
-                };
-                if let Some((t, bad)) = note {
-                    ui.add(egui::Label::new(RichText::new(t).small().color(if bad { theme::cur().warn } else { theme::cur().muted })).wrap());
-                }
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    ui.label(tr("Язык", "Language"));
-                    let shown = match self.language.as_str() {
-                        "ru" => "Русский",
-                        "en" => "English",
-                        _ => tr("Как в системе", "System default"),
-                    };
-                    let before = self.language.clone();
-                    egui::ComboBox::from_id_salt("language").selected_text(shown).show_ui(ui, |ui| {
-                        ui.selectable_value(&mut self.language, "auto".to_string(), tr("Как в системе", "System default"));
-                        ui.selectable_value(&mut self.language, "ru".to_string(), "Русский");
-                        ui.selectable_value(&mut self.language, "en".to_string(), "English");
-                    });
-                    if self.language != before {
-                        macropilot::i18n::set_en(macropilot::i18n::resolve(&self.language));
-                    }
-                });
-                ui.weak(tr("Значок в трее сменит язык после перезапуска.", "The tray icon changes language after a restart."));
-                if ui.checkbox(&mut self.autostart, tr("Запускать с Windows", "Start with Windows")).changed() {
-                    let exe = update::exe_path().unwrap_or_default();
-                    match sys_win::set_autostart(self.autostart, &exe) {
-                        Ok(()) => {}
-                        Err(e) => {
-                            self.autostart = !self.autostart;
-                            self.say(macropilot::trf!("Автозапуск: {e}", "Autostart: {e}"), true);
-                        }
-                    }
-                }
-                ui.checkbox(&mut self.notify, tr("Уведомление, когда макрос закончил", "Notify when a macro finishes")).on_hover_text(tr(
-                    "Окно Windows в углу экрана, если макрос закончил сам (не вы остановили).",
-                    "A Windows pop-up in the screen corner when a macro ends by itself (not stopped by you).",
-                ));
-                if ui
-                    .checkbox(&mut self.to_tray, tr("Прятать в трей при закрытии", "Hide to tray on close"))
-                    .on_hover_text(tr(
-                        "Окно закрывается, а клавиши запуска продолжают работать. Выход: значок в трее, правая кнопка.",
-                        "The window closes but the start keys keep working. Exit: tray icon, right click.",
-                    ))
-                    .changed()
-                {
-                    self.tray = if self.to_tray { tray::create(self.hub.clone()) } else { None };
-                    if self.to_tray && self.tray.is_none() {
-                        self.to_tray = false;
-                        self.say(tr("Не удалось создать значок в трее.", "Could not create the tray icon."), true);
-                    }
-                }
-                if ui.button(tr("Папка макросов", "Macros folder")).clicked() {
-                    let _ = std::fs::create_dir_all(&self.dir);
-                    let _ = std::process::Command::new("explorer").arg(&self.dir).spawn();
-                }
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                ui.label(RichText::new("MacroPilot").size(20.0).strong());
                 ui.add_space(4.0);
-                if self.elevated {
-                    ui.label(RichText::new(tr("Права администратора: есть", "Administrator rights: yes")).small().color(theme::cur().muted));
-                } else {
-                    ui.label(
-                        RichText::new(tr(
-                            "Без прав администратора окна игр, запущенных от администратора, не получат нажатия.",
-                            "Without administrator rights, windows of games started as administrator will not receive key presses.",
+                ui.label(RichText::new(macropilot::trf!("Версия {}", "Version {}", update::VERSION)).weak());
+                ui.add_space(6.0);
+                egui::CollapsingHeader::new(tr("Программа", "Program")).show(ui, |ui| {
+                    let checking = matches!(*self.upd.lock().unwrap(), Upd::Checking | Upd::Installing);
+                    if ui
+                        .add_enabled(!checking, egui::Button::new(tr("Проверить обновления", "Check for updates")))
+                        .on_hover_text(tr("Спросить GitHub, есть ли новая версия", "Ask GitHub whether there is a new version"))
+                        .clicked()
+                    {
+                        self.check_update(&ctx);
+                    }
+                    if ui
+                        .button(tr("Сообщить о проблеме", "Report a problem"))
+                        .on_hover_text(tr(
+                            "Откроет страницу GitHub с уже заполненной версией и системой",
+                            "Opens a GitHub page with the version and system filled in",
                         ))
-                        .small()
-                        .color(theme::cur().muted),
-                    );
-                    if ui.button(tr("Перезапустить от администратора", "Restart as administrator")).clicked() {
-                        if let Some(exe) = update::exe_path() {
-                            if sys_win::relaunch_as_admin(&exe) {
-                                std::process::exit(0);
-                            } else {
-                                self.say(tr("Запрос прав отменён.", "The rights request was cancelled."), false);
+                        .clicked()
+                    {
+                        ctx.open_url(egui::OpenUrl::new_tab(macropilot::report::issue_url("dyrty11/macropilot", "MacroPilot", update::VERSION)));
+                    }
+                    let note = match &*self.upd.lock().unwrap() {
+                        Upd::Checking => Some((tr("Проверяю обновления...", "Checking for updates...").to_string(), false)),
+                        Upd::Latest => Some((tr("Это последняя версия.", "This is the latest version.").to_string(), false)),
+                        Upd::Failed(e) => Some((macropilot::trf!("Обновления: {e}", "Updates: {e}"), true)),
+                        _ => None,
+                    };
+                    if let Some((t, bad)) = note {
+                        ui.add(egui::Label::new(RichText::new(t).small().color(if bad { theme::cur().warn } else { theme::cur().muted })).wrap());
+                    }
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| {
+                        ui.label(tr("Язык", "Language"));
+                        let shown = match self.language.as_str() {
+                            "ru" => "Русский",
+                            "en" => "English",
+                            _ => tr("Как в системе", "System default"),
+                        };
+                        let before = self.language.clone();
+                        egui::ComboBox::from_id_salt("language").selected_text(shown).show_ui(ui, |ui| {
+                            ui.selectable_value(&mut self.language, "auto".to_string(), tr("Как в системе", "System default"));
+                            ui.selectable_value(&mut self.language, "ru".to_string(), "Русский");
+                            ui.selectable_value(&mut self.language, "en".to_string(), "English");
+                        });
+                        if self.language != before {
+                            macropilot::i18n::set_en(macropilot::i18n::resolve(&self.language));
+                        }
+                    });
+                    ui.weak(tr("Значок в трее сменит язык после перезапуска.", "The tray icon changes language after a restart."));
+                    if ui.checkbox(&mut self.autostart, tr("Запускать с Windows", "Start with Windows")).changed() {
+                        let exe = update::exe_path().unwrap_or_default();
+                        match sys_win::set_autostart(self.autostart, &exe) {
+                            Ok(()) => {}
+                            Err(e) => {
+                                self.autostart = !self.autostart;
+                                self.say(macropilot::trf!("Автозапуск: {e}", "Autostart: {e}"), true);
                             }
                         }
                     }
+                    ui.checkbox(&mut self.notify, tr("Уведомление, когда макрос закончил", "Notify when a macro finishes")).on_hover_text(tr(
+                        "Окно Windows в углу экрана, если макрос закончил сам (не вы остановили).",
+                        "A Windows pop-up in the screen corner when a macro ends by itself (not stopped by you).",
+                    ));
+                    if ui
+                        .checkbox(&mut self.to_tray, tr("Прятать в трей при закрытии", "Hide to tray on close"))
+                        .on_hover_text(tr(
+                            "Окно закрывается, а клавиши запуска продолжают работать. Выход: значок в трее, правая кнопка.",
+                            "The window closes but the start keys keep working. Exit: tray icon, right click.",
+                        ))
+                        .changed()
+                    {
+                        self.tray = if self.to_tray { tray::create(self.hub.clone()) } else { None };
+                        if self.to_tray && self.tray.is_none() {
+                            self.to_tray = false;
+                            self.say(tr("Не удалось создать значок в трее.", "Could not create the tray icon."), true);
+                        }
+                    }
+                    if ui.button(tr("Папка макросов", "Macros folder")).clicked() {
+                        let _ = std::fs::create_dir_all(&self.dir);
+                        let _ = std::process::Command::new("explorer").arg(&self.dir).spawn();
+                    }
+                    ui.add_space(4.0);
+                    if self.elevated {
+                        ui.label(RichText::new(tr("Права администратора: есть", "Administrator rights: yes")).small().color(theme::cur().muted));
+                    } else {
+                        ui.label(
+                            RichText::new(tr(
+                                "Без прав администратора окна игр, запущенных от администратора, не получат нажатия.",
+                                "Without administrator rights, windows of games started as administrator will not receive key presses.",
+                            ))
+                            .small()
+                            .color(theme::cur().muted),
+                        );
+                        if ui.button(tr("Перезапустить от администратора", "Restart as administrator")).clicked() {
+                            if let Some(exe) = update::exe_path() {
+                                if sys_win::relaunch_as_admin(&exe) {
+                                    std::process::exit(0);
+                                } else {
+                                    self.say(tr("Запрос прав отменён.", "The rights request was cancelled."), false);
+                                }
+                            }
+                        }
+                    }
+                });
+                ui.add_space(6.0);
+                ui.label(RichText::new(tr("Сохранённые макросы", "Saved macros")).weak());
+                let mut open: Option<String> = None;
+                let mut del: Option<String> = None;
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    // Ширина кнопки считается один раз и с запасом: иначе содержимое чуть шире панели, и она растёт каждый кадр.
+                    let btn_w = (ui.available_width() - 26.0 - ui.spacing().item_spacing.x - 6.0).max(60.0);
+                    if self.saved.is_empty() {
+                        ui.weak(tr("Пока пусто. Соберите макрос и нажмите «Сохранить».", "Nothing yet. Build a macro and press “Save”."));
+                    }
+                    for n in &self.saved {
+                        let on = *n == self.name;
+                        let key = self.macro_keys.iter().find(|(_, m)| m == n).and_then(|_| store::load(&self.dir, n).ok()).and_then(|m| m.hotkey);
+                        ui.horizontal(|ui| {
+                            let label = match &key {
+                                Some(k) => format!("{n}  ({})", k.to_uppercase()),
+                                None => n.clone(),
+                            };
+                            if theme::list_row(ui, on, &label, btn_w).clicked() {
+                                open = Some(n.clone());
+                            }
+                            if ui.add(egui::Button::new("×").min_size(egui::vec2(26.0, 30.0))).on_hover_text(tr("Удалить макрос", "Delete macro")).clicked()
+                            {
+                                del = Some(n.clone());
+                            }
+                        });
+                    }
+                });
+                if !busy {
+                    if let Some(n) = open {
+                        self.open(&n);
+                    }
+                    if let Some(n) = del {
+                        self.delete(&n);
+                    }
                 }
             });
-            ui.add_space(6.0);
-            ui.label(RichText::new(tr("Сохранённые макросы", "Saved macros")).weak());
-            let mut open: Option<String> = None;
-            let mut del: Option<String> = None;
-            egui::ScrollArea::vertical().show(ui, |ui| {
-                // Ширина кнопки считается один раз и с запасом: иначе содержимое чуть шире панели, и она растёт каждый кадр.
-                let btn_w = (ui.available_width() - 26.0 - ui.spacing().item_spacing.x - 6.0).max(60.0);
-                if self.saved.is_empty() {
-                    ui.weak(tr("Пока пусто. Соберите макрос и нажмите «Сохранить».", "Nothing yet. Build a macro and press “Save”."));
-                }
-                for n in &self.saved {
-                    let on = *n == self.name;
-                    let key = self.macro_keys.iter().find(|(_, m)| m == n).and_then(|_| store::load(&self.dir, n).ok()).and_then(|m| m.hotkey);
-                    ui.horizontal(|ui| {
-                        let label = match &key {
-                            Some(k) => format!("{n}  ({})", k.to_uppercase()),
-                            None => n.clone(),
-                        };
-                        if theme::list_row(ui, on, &label, btn_w).clicked() {
-                            open = Some(n.clone());
-                        }
-                        if ui.add(egui::Button::new("×").min_size(egui::vec2(26.0, 30.0))).on_hover_text(tr("Удалить макрос", "Delete macro")).clicked()
-                        {
-                            del = Some(n.clone());
-                        }
-                    });
-                }
-            });
-            if !busy {
-                if let Some(n) = open {
-                    self.open(&n);
-                }
-                if let Some(n) = del {
-                    self.delete(&n);
-                }
-            }
         });
 
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::cur().bg).inner_margin(14.0)).show(ui, |ui| {
