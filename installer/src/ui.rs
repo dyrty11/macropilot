@@ -360,7 +360,13 @@ impl Ui {
                 }
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
-            if ui.add(egui::Button::new(RichText::new(if self.rus() { "RU" } else { "EN" }).size(12.0).color(p.muted)).frame(false)).clicked() {
+            ui.add_space(4.0);
+            let (lr, lresp) = ui.allocate_exact_size(egui::vec2(34.0, 24.0), Sense::click());
+            let lresp = lresp.on_hover_text(self.t("Сменить язык", "Change language"));
+            let fill = if lresp.hovered() { p.hover } else { p.control };
+            ui.painter().rect_filled(lr, 6, fill);
+            ui.painter().text(lr.center(), egui::Align2::CENTER_CENTER, if self.rus() { "RU" } else { "EN" }, egui::FontId::proportional(12.0), p.text2);
+            if lresp.clicked() {
                 self.lang = if self.rus() { Lang::En } else { Lang::Ru };
             }
         });
