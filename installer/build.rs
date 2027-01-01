@@ -1,5 +1,5 @@
 // Выбор приложения и версии при сборке:
-//   INSTALLER_APP=macropilot|filepilot  (по умолчанию macropilot)
+//   INSTALLER_APP=macropilot|filepilot|clippilot  (по умолчанию macropilot)
 //   INSTALLER_VERSION=0.8.0             (какую версию ставить по умолчанию; без значения берётся последняя)
 //   INSTALLER_ICON=путь\к\значку.ico    (по умолчанию значок MacroPilot)
 fn main() {
@@ -14,7 +14,11 @@ fn main() {
 
 #[cfg(windows)]
 fn resources(app: &str) {
-    let name = if app == "filepilot" { "FilePilot" } else { "MacroPilot" };
+    let name = match app {
+        "filepilot" => "FilePilot",
+        "clippilot" => "ClipPilot",
+        _ => "MacroPilot",
+    };
     let icon = std::env::var("INSTALLER_ICON").unwrap_or_else(|_| "assets/macropilot.ico".into());
     let mut res = winresource::WindowsResource::new();
     res.set_icon(&icon);

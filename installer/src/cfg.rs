@@ -66,10 +66,28 @@ pub const FILEPILOT: App = App {
     inno_id: Some("B6D4E9F2-5C1A-4A8E-9C1F-1F2C3D4E5F60"),
 };
 
+pub const CLIPPILOT: App = App {
+    id: "clippilot",
+    name: "ClipPilot",
+    repo: "dyrty11/clippilot",
+    exe: "clippilot.exe",
+    cli: false,
+    assets: &["ClipPilot-{ver}-windows.zip"],
+    sums: Sums::PerAsset(".sha256"),
+    data_dir: "ClipPilot",
+    accent: [0x22, 0xc5, 0x7e],
+    tagline_ru: "Скачивание видео и звука с YouTube и TikTok, конвертер файлов",
+    tagline_en: "Download video and audio from YouTube and TikTok, file converter",
+    portable_flag: None,
+    skip: &[],
+    inno_id: None,
+};
+
 pub fn by_id(id: &str) -> Option<&'static App> {
     match id {
         "macropilot" => Some(&MACROPILOT),
         "filepilot" => Some(&FILEPILOT),
+        "clippilot" => Some(&CLIPPILOT),
         _ => None,
     }
 }
@@ -94,5 +112,19 @@ impl App {
         } else {
             self.tagline_en
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apps_are_found_by_id() {
+        for id in ["macropilot", "filepilot", "clippilot"] {
+            assert_eq!(by_id(id).unwrap().id, id);
+        }
+        assert!(by_id("nope").is_none());
+        assert_eq!(CLIPPILOT.asset_names("0.1.0"), vec!["ClipPilot-0.1.0-windows.zip".to_string()]);
     }
 }

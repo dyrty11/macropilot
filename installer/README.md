@@ -1,6 +1,6 @@
 # Pilot Setup
 
-Свой установщик для MacroPilot и FilePilot. Один код, под приложение собирается переменной `INSTALLER_APP=macropilot|filepilot`.
+Свой установщик для MacroPilot, FilePilot и ClipPilot. Один код, под приложение собирается переменной `INSTALLER_APP=macropilot|filepilot|clippilot`.
 Не обёртка над Inno Setup или NSIS: скачивает релиз с GitHub, проверяет SHA-256, ставит и умеет удалять.
 
 ## Что умеет
