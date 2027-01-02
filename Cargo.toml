@@ -1,6 +1,6 @@
 [package]
 name = "macropilot"
-version = "0.20.1"
+version = "0.20.2"
 edition = "2021"
 description = "Макросы для Windows: окно с редактором, запись нажатий, анти-АФК, аварийная остановка"
 license = "MIT"
@@ -22,7 +22,7 @@ windows-sys = { version = "0.101", features = [
   "Win32_UI_Shell",
   "Win32_UI_WindowsAndMessaging",
 ] }
-eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts"], optional = true }
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "clipboard"], optional = true }
 sha2 = "0.11.3"
 zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
 
